@@ -1,0 +1,38 @@
+# Feature: grok-build-provider
+
+Objective: OpenCode plugin that registers a `grok-build` model provider backed by the user's local `grok agent stdio` (ACP), modeled on OpenCode's Claude Agent. Branch: `feat/provider-scaffold` (one branch per slice). Delivery: `ask-on-risk`. Test runner: Vitest (`pnpm test`); full gate `pnpm check`.
+
+## Specs
+
+- S1. Design source: `docs/project-definition.md` (Q1–Q17) and `docs/adr/0001-grok-build-as-opencode-provider.md` (decisions D1–D6, spike results). Workers read both before editing.
+- S2. Project scaffold: TypeScript strict, ESM, Node and Windows compatible, built to `dist/`, loadable by OpenCode as a plugin package (default export from `Plugin.define`, `exports["."]`).
+- S3. Release and CI mirror `agent-radar`: "PAra el control de versiones release usaremos release please como en agent-radar" — pnpm, `ci.yml` running `pnpm check`, `release-please.yml` (googleapis/release-please-action@v4, `RELEASE_PLEASE_TOKEN`), `publish.yml` (npm trusted publishing on release).
+- S4. Public interfaces for the provider: configuration, Grok process, ACP session, tool bridge and language model, as defined by ADR 0001.
+- S5. Plugin registration (D1): `grok-build` provider in `/models`, `/connect` methods `external` and `command` (`grok login`), connection status, `aisdk` hook.
+- S6. Process lifecycle (D2): one `grok agent stdio` per OpenCode session, idle stop, delete stop, Windows executable resolution and tree kill, never always-approve.
+- S7. Tool bridge (D3): loopback MCP server with secret, inline `agentProfile` allowlist, held calls correlated with ACP `tool_call`, one call at a time.
+- S8. Permissions (D3/D14): allow once for bridge tools only; deny everything else.
+- S9. Streaming mapping: ACP `session/update` → AI SDK `LanguageModelV3` stream parts (text, reasoning, tool calls, finish, errors).
+- S10. Documentation: README (install, configuration, troubleshooting, provider vs xAI provider difference), CONTRIBUTING.
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|----|-------|-------|--------|----------|
+| T1 | S2, S3 | inline | done | RED: `src/index.test.ts` failed (no module); GREEN: `pnpm check` passed; `dist/index.js` imports under Node; `pnpm pack --dry-run` ships `dist`, README, LICENSE |
+| T2 | S4, S5 | inline | pending | |
+| T3 | S6 | inline | pending | |
+| T4 | S9 | inline | pending | |
+| T5 | S7, S8 | inline | pending | |
+| T6 | S10 | inline | pending | |
+
+Route evidence: no Writer trigger holds (units are sequential and depend on each other; the user asked not to delegate on 2026-12-09).
+
+## Log
+
+- L1 (2026-12-09, user, original brief, abridged here; full text in the conversation): "Project: opencode-grok-build … Build an OpenCode plugin that integrates Grok Build as a first-class external coding agent." Superseded by L2.
+- L2 (2026-12-09, user): "Nada olvidate de la idea inicial quiero hacer como un claude agent pero con grok build para aprovechar sus modelos".
+- L3 (2026-12-09, user): "No delegues nada".
+- L4 (2026-12-09, user): "PAra el control de versiones release usaremos release please como en agent-radar".
+- L5 (2026-12-09): ADR 0001 accepted after spike (steps 1–4 passed on Windows, grok 1.0.106). Next: T1 scaffold.
+- L6 (2026-12-09): T1 done. Switched npm → pnpm 12.21.0 to mirror agent-radar. CI matrix runs Windows and Ubuntu. `pnpm-workspace.yaml` keeps pnpm's `minimumReleaseAgeExclude` for the fresh `@opencode/*` and ACP SDK releases. Release needs repo secret `RELEASE_PLEASE_TOKEN` and npm trusted publishing configured for this repo (user action). Next: T2 interfaces and plugin registration.
