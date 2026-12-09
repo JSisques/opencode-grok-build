@@ -14,6 +14,8 @@ OpenCode plugin that integrates [Grok Build](https://github.com/xai-org/grok-bui
 
 The plugin runs one `grok agent --no-leader stdio` process per OpenCode session. It is started on the session's first turn, reused for later turns, stopped when idle or when the session is deleted, and restarted on the next turn if it exits unexpectedly. It is never started with `--always-approve`.
 
+Each OpenCode session maps to one Grok Build session. The plugin opens it with an agent profile that keeps only OpenCode's tools (`mcp__opencode__*`) and stops Grok Build from loading `AGENTS.md` a second time; it never turns on `yoloMode` or `autoMode`. The selected model and the variant's reasoning effort are applied to that session. When the `grok` process restarts, the plugin resumes the same Grok Build session with `session/load`, and opens a new one if Grok Build can no longer load it. The plugin logs Grok Build session IDs to stderr, never prompts, tool payloads or credentials.
+
 ### Security: `command` runs an executable you choose
 
 `command` and `OPENCODE_GROK_PATH` name a program that OpenCode will run with your user's permissions, in every session that uses a Grok Build model. Only point them at a Grok Build install you trust, and treat a project or shared config that sets them like any other script you would run.
