@@ -128,6 +128,8 @@ export class GrokProcess {
   private idleTimer: NodeJS.Timeout | undefined;
   private stopReason: string | undefined;
   private stderrTail = "";
+  /** Set on the `exit` event, before the stderr grace; `done` is set when `exited` resolves. */
+  private exitSeen = false;
   private done = false;
 
   constructor(
@@ -147,18 +149,29 @@ export class GrokProcess {
     this.child.stderr.on("data", (chunk: string) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL);
     });
+    // A write to a dead process fails with EPIPE; the exit itself is what gets reported.
+    this.child.stdin.on("error", () => {});
     this.exited = new Promise((resolve) => {
-      this.child.once("error", (error) => {
+      this.child.on("error", (error) => {
         // Only a failed spawn has no pid; later errors (for example a failed kill) end in "exit".
-        if (this.child.pid === undefined) this.finish({ code: null, signal: null }, error, resolve);
+        if (this.child.pid === undefined) {
+          this.exitSeen = true;
+          this.finish({ code: null, signal: null }, error, resolve);
+        }
       });
       this.child.once("exit", (code, signal) => {
+        this.exitSeen = true;
         const stderrEnded = new Promise((settle) => this.child.stderr.once("end", settle));
         void Promise.race([stderrEnded, delay(STDERR_GRACE_MS)]).then(() =>
           this.finish({ code, signal }, undefined, resolve),
         );
       });
     });
+  }
+
+  /** False once a stop has begun or the process has exited: such a process must not get new turns. */
+  get usable(): boolean {
+    return !this.exitSeen && this.stopReason === undefined;
   }
 
   get pid(): number | undefined {
@@ -222,14 +235,15 @@ export class GrokProcess {
     if (pid === undefined) return;
     if (this.options.platform === "win32") {
       // `/T` also ends the children; with a .cmd wrapper, `pid` is cmd.exe and grok is its child.
-      const taskkill = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      const systemRoot = readEnv(process.env, "SystemRoot");
+      const taskkillPath = systemRoot ? path.win32.join(systemRoot, "System32", "taskkill.exe") : "taskkill";
+      const taskkill = spawn(taskkillPath, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
       taskkill.once("error", () => this.child.kill());
       return;
     }
     signalGroup(pid, "SIGTERM", this.child);
-    setTimeout(() => {
-      if (!this.done) signalGroup(pid, "SIGKILL", this.child);
-    }, KILL_GRACE_MS).unref();
+    // Also after grok has exited: a child that ignores SIGTERM is still in the group.
+    setTimeout(() => signalGroup(pid, "SIGKILL", this.exitSeen ? undefined : this.child), KILL_GRACE_MS).unref();
   }
 
   private finish(info: ExitInfo, spawnError: Error | undefined, resolve: (info: ExitInfo) => void): void {
@@ -253,16 +267,18 @@ export class GrokProcess {
   }
 }
 
-function signalGroup(pid: number, signal: NodeJS.Signals, child: ChildProcessWithoutNullStreams): void {
+function signalGroup(pid: number, signal: NodeJS.Signals, child: ChildProcessWithoutNullStreams | undefined): void {
   try {
     process.kill(-pid, signal);
   } catch {
-    child.kill(signal);
+    // The group is gone (ESRCH) or not ours; fall back to the direct child while it runs.
+    child?.kill(signal);
   }
 }
 
+// Kept referenced on purpose: `exited` must resolve even when nothing else keeps the event loop alive.
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms).unref());
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface SessionProcessesOptions<T> {
@@ -304,11 +320,23 @@ export class SessionProcesses<T> {
 
   /** Starts the session's process if needed and leases it for one turn. */
   async acquire(sessionID: string): Promise<Lease<T>> {
-    const entry = this.entries.get(sessionID) ?? this.start(sessionID);
+    const entry = this.usableEntry(sessionID) ?? this.start(sessionID);
     const value = await entry.ready;
     const { process } = entry;
-    if (process.signal.aborted) throw process.signal.reason;
+    // It stopped or crashed between `ready` and now: report it instead of leasing a dying process.
+    if (!process.usable) {
+      await process.exited;
+      throw process.signal.reason;
+    }
     return { process, value, signal: process.signal, release: process.lease() };
+  }
+
+  /** The session's entry, unless its process is stopping or has exited (then a new one is needed). */
+  private usableEntry(sessionID: string): Entry<T> | undefined {
+    const entry = this.entries.get(sessionID);
+    if (entry === undefined || entry.process.usable) return entry;
+    this.entries.delete(sessionID);
+    return undefined;
   }
 
   /** Stops a session's process at once (session deleted). */
@@ -365,7 +393,8 @@ export class SessionProcesses<T> {
     const exited = grok.exited.then((): never => {
       throw grok.signal.reason;
     });
-    const ready = this.options.ready(grok);
+    // Wrapped so that a synchronous throw from `ready` is handled like a rejection.
+    const ready = Promise.resolve().then(() => this.options.ready(grok));
     // The losers of the race may settle later; they must not surface as unhandled rejections.
     exited.catch(() => {});
     ready.catch(() => {});

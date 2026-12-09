@@ -172,6 +172,81 @@ describe("SessionProcesses", () => {
     expect(next.process.pid).not.toBe(turn.process.pid);
   });
 
+  it("gives a turn that arrives while the process is stopping a fresh process", async () => {
+    const processes = manager();
+
+    const first = await processes.acquire("ses_1");
+    first.release();
+    void first.process.stop("idle");
+    const next = await processes.acquire("ses_1");
+
+    expect(next.process.pid).not.toBe(first.process.pid);
+    await sleep(500);
+    expect(next.signal.aborted).toBe(false);
+  });
+
+  it("gives a turn that arrives right after the idle timer fires a fresh process", async () => {
+    const processes = manager({ idleTimeoutMs: 150 });
+
+    const first = await processes.acquire("ses_1");
+    first.release();
+    await sleep(165);
+    const next = await processes.acquire("ses_1");
+
+    expect(next.process.pid).not.toBe(first.process.pid);
+    await sleep(500);
+    expect(next.signal.aborted).toBe(false);
+  });
+
+  it("gives a turn that arrives right after a crash a fresh process", async () => {
+    const processes = manager({ mode: "crash" });
+
+    const first = await processes.acquire("ses_1");
+    await waitFor(() => !alive(first.value.pid));
+    const next = await processes.acquire("ses_1");
+
+    expect(next.process.pid).not.toBe(first.process.pid);
+  });
+
+  it("stops the process when ready throws synchronously", async () => {
+    let pid: number | undefined;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const processes = new SessionProcesses<never>({
+        command: "grok",
+        idleTimeoutMs: 60_000,
+        startupTimeoutMs: 300,
+        ready: (grok) => {
+          pid = grok.pid;
+          throw new Error("sync");
+        },
+        launch: () => ({ file: process.execPath, args: [FAKE_GROK, ...AGENT_ARGS] }),
+      });
+      managers.push(processes as SessionProcesses<unknown>);
+
+      await expect(processes.acquire("ses_1")).rejects.toThrow("sync");
+      await waitFor(() => !alive(pid!));
+      await sleep(500);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("fails a starting turn at once when its session is deleted", async () => {
+    const processes = manager({ mode: "silent", startupTimeoutMs: 10_000 });
+
+    const started = Date.now();
+    const turn = processes.acquire("ses_1").catch((caught: unknown) => caught);
+    await sleep(200);
+    await processes.stop("ses_1");
+
+    expect(await turn).toBeInstanceOf(ProcessStoppedError);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it("reports a missing executable as a clear error", async () => {
     const processes = manager({ launch: { file: path.join(tmpdir(), "no-such-grok-xyz"), args: [...AGENT_ARGS] } });
 
