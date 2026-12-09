@@ -229,6 +229,29 @@ describe("AcpStepRunner", () => {
     expect(observed.releases).toBe(1);
   });
 
+  it("ends an open text part before the error part when the process dies mid-turn", async () => {
+    const { runner, sessions } = setup({ FAKE_GROK_PROMPT: "chunk-then-hang" });
+    const observed = observeTurns(sessions);
+    const { stream } = await runner.stream("grok-4.7", callOptions());
+    const reader = stream.getReader();
+    const parts: LanguageModelV3StreamPart[] = [];
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      if (parts.some((part) => part.type === "text-delta")) break;
+    }
+    await observed.turns[0]!.process.stop("test");
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
+
+    expect(parts.map((part) => part.type)).toEqual(["stream-start", "text-start", "text-delta", "text-end", "error"]);
+    expect(observed.releases).toBe(1);
+  });
+
   it("applies the resolved reasoning effort to the Grok session", async () => {
     const { sessions, calls, dir } = setup();
     const runner = new AcpStepRunner(sessions, async () => ({ sessionID: "ses_test", cwd: dir, effort: "low" }));

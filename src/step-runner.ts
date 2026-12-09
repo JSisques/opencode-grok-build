@@ -21,6 +21,14 @@ export interface TurnTarget {
 export type TurnResolver = (options: LanguageModelV3CallOptions) => Promise<TurnTarget>;
 
 /**
+ * The ACP connection closes when the process's stdout ends, before Node reports the exit, so a
+ * pending prompt can reject while the real process error does not exist yet. process.ts waits a
+ * 200 ms stderr grace after its exit event before aborting the signal, so this bound covers the
+ * whole death path; past it the rejection is reported as-is.
+ */
+const PROCESS_EXIT_GRACE_MS = 500;
+
+/**
  * Runs one model step through Grok Build: sends the ACP prompt, maps `session/update` to stream
  * parts and ends the stream with the prompt result. The model instance is shared across OpenCode
  * sessions, so the runner keeps no state of its own; `AcpSessions` holds the session state.
@@ -60,11 +68,14 @@ export class AcpStepRunner implements StepRunner {
       for (const part of mapper.map(notification.update)) controller.enqueue(part);
     };
 
-    const onProcessDied = () => {
+    const finishWithError = (error: unknown) => {
       if (done) return;
-      controller.enqueue({ type: "error", error: session.signal.reason });
+      for (const part of mapper.finish()) controller.enqueue(part);
+      controller.enqueue({ type: "error", error });
       close();
     };
+
+    const onProcessDied = () => finishWithError(session.signal.reason);
 
     // The connection may already be gone when the process died; a rejected notification is fine.
     const cancelPrompt = () => {
@@ -74,6 +85,16 @@ export class AcpStepRunner implements StepRunner {
     // Grok answers the pending prompt with `cancelled`; that result ends the stream normally.
     const onRequestAborted = () => {
       if (!done) cancelPrompt();
+    };
+
+    const finishCancelled = () => {
+      for (const part of mapper.finish()) controller.enqueue(part);
+      controller.enqueue({
+        type: "finish",
+        finishReason: mapStopReason("cancelled"),
+        usage: mapUsage({ stopReason: "cancelled" }),
+      });
+      close();
     };
 
     const stream = new ReadableStream<LanguageModelV3StreamPart>({
@@ -86,8 +107,13 @@ export class AcpStepRunner implements StepRunner {
           return;
         }
         session.signal.addEventListener("abort", onProcessDied, { once: true });
-        if (options.abortSignal?.aborted) onRequestAborted();
-        else options.abortSignal?.addEventListener("abort", onRequestAborted, { once: true });
+        if (options.abortSignal?.aborted) {
+          // The request was aborted before the prompt went out: sending it would run a billed
+          // turn that the early `session/cancel` never reaches. End the stream cancelled instead.
+          finishCancelled();
+          return;
+        }
+        options.abortSignal?.addEventListener("abort", onRequestAborted, { once: true });
 
         session.agent.connection.agent
           .request("session/prompt", { sessionId: session.sessionId, prompt })
@@ -99,10 +125,18 @@ export class AcpStepRunner implements StepRunner {
               close();
             },
             (error: unknown) => {
-              // Grok Build errors (plan limits included) reach the consumer as-is; never retried.
               if (done) return;
-              controller.enqueue({ type: "error", error });
-              close();
+              if (!session.agent.connection.signal.aborted) {
+                // A genuine Grok error response (plan limits included) reaches the consumer as-is; never retried.
+                finishWithError(error);
+                return;
+              }
+              // The connection closed with the process's stdout, before Node reported the exit,
+              // so the real error may not exist yet: onProcessDied reports the process signal's
+              // reason when it aborts. If the process does not go down within the bound, report
+              // this rejection as-is.
+              const timer = setTimeout(() => finishWithError(error), PROCESS_EXIT_GRACE_MS);
+              session.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
             },
           );
       },

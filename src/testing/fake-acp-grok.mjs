@@ -13,6 +13,7 @@
 // `session/prompt` switches (FAKE_GROK_PROMPT):
 // - "fail" answers with a JSON-RPC error, like a Grok Build plan limit;
 // - "hang" stays pending until the client sends `session/cancel`, then answers `cancelled`;
+// - "chunk-then-hang" sends one text chunk and then hangs like "hang";
 // - unset: replays FAKE_GROK_FIXTURE (a recorded turn JSON: { notifications: [{ sessionId, update }], result })
 //   as `session/update` notifications and answers with its `result`. With a fixture, `session/new` adopts the
 //   session ID of the first recorded notification so the replayed updates match the turn.
@@ -128,6 +129,15 @@ agent({ name: "fake-grok" })
     const mode = process.env.FAKE_GROK_PROMPT ?? "";
     if (mode === "fail") {
       throw new RequestError(-32000, "You've reached your plan's usage limit. Try again later or upgrade your plan.");
+    }
+    if (mode === "chunk-then-hang") {
+      await client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "partial" }, messageId: "m1" },
+      });
+      await new Promise((resolve) => { cancelWaiter = resolve; });
+      cancelWaiter = undefined;
+      return { stopReason: "cancelled" };
     }
     if (mode === "hang") {
       await new Promise((resolve) => { cancelWaiter = resolve; });
