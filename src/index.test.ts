@@ -65,4 +65,16 @@ describe("plugin entry", () => {
     const model = event.sdk?.languageModel("grok-4.7");
     expect(model).toMatchObject({ modelId: "grok-4.7", provider: "grok-build", specificationVersion: "v3" });
   });
+
+  it("routes doStream through the ACP runner, not the placeholder", async () => {
+    const ctx = createFakeContext({});
+    await plugin.setup(ctx.context);
+
+    const hook = ctx.aisdkHooks.get("sdk");
+    const event: { sdk?: { languageModel: (id: string) => { doStream: (options: { prompt: [] }) => Promise<unknown> } } } = {};
+    await hook?.callback(event);
+    const model = event.sdk?.languageModel("grok-4.7");
+    // The call carries no session header, so the resolver rejects before any Grok session opens.
+    await expect(model?.doStream({ prompt: [] })).rejects.toThrow(/x-opencode-session-id/);
+  });
 });

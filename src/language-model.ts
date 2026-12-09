@@ -35,10 +35,3 @@ export class GrokBuildLanguageModel implements LanguageModelV3 {
     throw new NotImplementedError("Grok Build non-streaming generation is not implemented yet");
   }
 }
-
-/** Placeholder runner until the ACP session layer lands. */
-export const unavailableRunner: StepRunner = {
-  async stream() {
-    throw new NotImplementedError("Grok Build sessions are not implemented yet");
-  },
-};

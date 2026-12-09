@@ -2,10 +2,12 @@ import { Plugin } from "@opencode/plugin";
 import { type AcpAgent, AcpSessions, connectAgent } from "./acp.js";
 import { resolveConfig } from "./config.js";
 import { registerIntegration } from "./integration.js";
-import { GrokBuildLanguageModel, unavailableRunner } from "./language-model.js";
+import { GrokBuildLanguageModel } from "./language-model.js";
 import { ModelCatalog, probeModels } from "./models.js";
 import { SessionProcesses, stopDeletedSessions } from "./process.js";
 import { PROVIDER_ID, registerProvider } from "./provider.js";
+import { AcpStepRunner } from "./step-runner.js";
+import { createTurnResolver } from "./turn.js";
 
 export const PLUGIN_ID = "opencode-grok-build";
 
@@ -18,8 +20,9 @@ export default Plugin.define({
     // Every process reports Grok Build's models, at `initialize` and on `_x.ai/models/update`.
     const onModels = (modelState: unknown) => void catalog.update(modelState);
     const processes = new SessionProcesses<AcpAgent>({ ...config, ready: (grok) => connectAgent(grok, { onModels }) });
-    // The step runner (issue #6) opens each turn's Grok session through `sessions`.
     const sessions = new AcpSessions(processes, log);
+    // The step runner (issue #6) resolves each model call to its OpenCode session and opens the Grok session through `sessions`.
+    const runner = new AcpStepRunner(sessions, createTurnResolver(ctx.session));
     const lifecycle = new AbortController();
     // If the subscription fails, processes still stop when idle or when the plugin unloads.
     void stopDeletedSessions(ctx.event, sessions, lifecycle.signal).catch(() => {});
@@ -33,7 +36,7 @@ export default Plugin.define({
     await ctx.aisdk.hook(
       "sdk",
       (event) => {
-        event.sdk = { languageModel: (modelId: string) => new GrokBuildLanguageModel(modelId, unavailableRunner) };
+        event.sdk = { languageModel: (modelId: string) => new GrokBuildLanguageModel(modelId, runner) };
       },
       { providerID: PROVIDER_ID },
     );

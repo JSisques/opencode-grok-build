@@ -228,4 +228,15 @@ describe("AcpStepRunner", () => {
     expect(ofType(parts, "error")[0]?.error).toBeInstanceOf(Error);
     expect(observed.releases).toBe(1);
   });
+
+  it("applies the resolved reasoning effort to the Grok session", async () => {
+    const { sessions, calls, dir } = setup();
+    const runner = new AcpStepRunner(sessions, async () => ({ sessionID: "ses_test", cwd: dir, effort: "low" }));
+    const { stream } = await runner.stream("grok-4.7", callOptions());
+    await collect(stream);
+
+    const effortCalls = calls("session/set_config_option").filter((call) => call.params.configId === "reasoning_effort");
+    expect(effortCalls).toHaveLength(1);
+    expect(effortCalls[0]?.params.value).toBe("low");
+  });
 });

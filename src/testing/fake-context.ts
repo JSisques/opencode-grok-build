@@ -68,6 +68,10 @@ export function createFakeContext(input: FakeContextInput) {
         for (const callback of providerTransforms) callback(providerEditor);
       },
     },
+    session: {
+      // The turn resolver reads a session's working directory; a test that reaches it gets a fixed one.
+      get: async () => ({ location: { directory: "." } }),
+    },
     integration: {
       transform: async (callback: (editor: unknown) => void) => {
         callback({

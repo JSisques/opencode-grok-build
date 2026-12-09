@@ -13,6 +13,8 @@ import { createStreamMapper, mapStopReason, mapUsage } from "./stream-mapping.js
 export interface TurnTarget {
   readonly sessionID: string;
   readonly cwd: string;
+  /** The selected variant's reasoning effort, when the model call carries one. */
+  readonly effort?: string;
 }
 
 /** Resolves the target of one model call; the session ID comes from the request headers (issue #6, T4.4). */
@@ -31,9 +33,9 @@ export class AcpStepRunner implements StepRunner {
 
   async stream(modelId: string, options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
     // Failures before the stream exists reject with the same error, unwrapped.
-    const { sessionID, cwd } = await this.resolveTurn(options);
+    const { sessionID, cwd, effort } = await this.resolveTurn(options);
     const prompt = toAcpPrompt(options.prompt);
-    const session = await this.sessions.open(sessionID, { cwd, model: modelId });
+    const session = await this.sessions.open(sessionID, { cwd, model: modelId, effort });
 
     const mapper = createStreamMapper();
     let controller!: ReadableStreamDefaultController<LanguageModelV3StreamPart>;
