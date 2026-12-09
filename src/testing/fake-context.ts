@@ -25,9 +25,21 @@ export function createFakeContext(input: FakeContextInput) {
   const aisdkHooks = new Map<string, Hook>();
   const storage = new Map<string, unknown>(Object.entries(input.storage ?? {}));
   const registration = { dispose: async () => {} };
+  const subscriptions: Array<{ types?: ReadonlyArray<string>; signal?: AbortSignal }> = [];
 
   const context = {
     options: input.options ?? {},
+    event: {
+      // Never yields: tests only check what was subscribed and that unloading aborts it.
+      subscribe: (options: { types?: ReadonlyArray<string>; signal?: AbortSignal }) => {
+        subscriptions.push(options);
+        return {
+          async *[Symbol.asyncIterator]() {
+            await new Promise((resolve) => options.signal?.addEventListener("abort", resolve, { once: true }));
+          },
+        };
+      },
+    },
     storage: {
       get: async (key: string) => storage.get(key),
       set: async (key: string, value: unknown) => {
@@ -78,5 +90,5 @@ export function createFakeContext(input: FakeContextInput) {
     },
   } as unknown as Context;
 
-  return { context, providers, integrations, methods, aisdkHooks, storage };
+  return { context, providers, integrations, methods, aisdkHooks, storage, subscriptions };
 }
