@@ -31,9 +31,17 @@ const PROCESS_EXIT_GRACE_MS = 500;
 /**
  * Runs one model step through Grok Build: sends the ACP prompt, maps `session/update` to stream
  * parts and ends the stream with the prompt result. The model instance is shared across OpenCode
- * sessions, so the runner keeps no state of its own; `AcpSessions` holds the session state.
+ * sessions; the runner only chains turns per session, `AcpSessions` holds the session state.
  */
 export class AcpStepRunner implements StepRunner {
+  /**
+   * The last turn queued per OpenCode session. Overlapping calls on one session share a single
+   * Grok session and each listener would receive both turns' updates (review R3-001), so a call
+   * waits for the session's previous turn to end. The entry is removed when the last queued turn
+   * ends, so the map never grows.
+   */
+  private readonly turns = new Map<string, Promise<void>>();
+
   constructor(
     private readonly sessions: AcpSessions,
     private readonly resolveTurn: TurnResolver,
@@ -43,7 +51,21 @@ export class AcpStepRunner implements StepRunner {
     // Failures before the stream exists reject with the same error, unwrapped.
     const { sessionID, cwd, effort } = await this.resolveTurn(options);
     const prompt = toAcpPrompt(options.prompt);
-    const session = await this.sessions.open(sessionID, { cwd, model: modelId, effort });
+
+    // Serialize turns on this OpenCode session: claim the session's chain slot and wait for the
+    // previous turn to end before opening the session and sending the prompt (R3-001).
+    const previous = this.turns.get(sessionID) ?? Promise.resolve();
+    let releaseChain!: () => void;
+    const myTurn = new Promise<void>((resolve) => { releaseChain = resolve; });
+    this.turns.set(sessionID, myTurn);
+    await previous;
+
+    // A failed open must release the chain slot, or the next turn would wait forever.
+    const session = await this.sessions.open(sessionID, { cwd, model: modelId, effort }).catch((error: unknown) => {
+      if (this.turns.get(sessionID) === myTurn) this.turns.delete(sessionID);
+      releaseChain();
+      throw error;
+    });
 
     const mapper = createStreamMapper();
     let controller!: ReadableStreamDefaultController<LanguageModelV3StreamPart>;
@@ -54,6 +76,8 @@ export class AcpStepRunner implements StepRunner {
       session.signal.removeEventListener("abort", onProcessDied);
       options.abortSignal?.removeEventListener("abort", onRequestAborted);
       session.release();
+      if (this.turns.get(sessionID) === myTurn) this.turns.delete(sessionID);
+      releaseChain();
     };
 
     const close = () => {

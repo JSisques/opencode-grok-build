@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart, LanguageModelV3StreamResult } from "@ai-sdk/provider";
 import { type AcpAgent, type TurnSession, AcpSessions, connectAgent } from "./acp.js";
 import { SessionProcesses } from "./process.js";
 import { AcpStepRunner } from "./step-runner.js";
@@ -167,7 +167,56 @@ describe("turn lifecycle and error reporting", () => {
     expect(await within(c2, 3000)).not.toBe("TIMEOUT");
     expect(o.turns[1]!.process).not.toBe(o.turns[0]!.process);
   });
-  it.todo("P8 A1: two concurrent turns on the same OpenCode session must not cross session updates");
+  it("P8 A1: overlapping turns on one OpenCode session run one after another, each gets only its own deltas", async () => {
+    const d = mkdtempSync(path.join(tmpdir(), "fx-"));
+    cleanups.push(() => rmSync(d, { recursive: true, force: true }));
+    const { runner, sessions, calls } = setup({ FAKE_GROK_FIXTURE: fixture(d, 40) });
+    const o = observe(sessions);
+    // Overlapping: both calls are issued before either stream is consumed.
+    const [ta, tb] = await Promise.all([runner.stream("grok-4.7", opts()), runner.stream("grok-4.7", opts())]);
+    // The second call resolved only after the first turn's stream had fully ended.
+    expect(o.releases).toBeGreaterThanOrEqual(1);
+    const [pa, pb] = await Promise.all([collect(ta.stream), collect(tb.stream)]);
+    const deltas = (parts: LanguageModelV3StreamPart[]) => parts.filter((p: any) => p.type.endsWith("-delta")).map((p: any) => p.delta);
+    const expected = Array.from({ length: 40 }, (_, i) => `c${i}`);
+    expect(deltas(pa)).toEqual(expected);
+    expect(deltas(pb)).toEqual(expected);
+    const prompts = calls("session/prompt");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]!.params.sessionId).toBe(prompts[0]!.params.sessionId);
+    expect(o.releases).toBe(2);
+    expect(o.turns[0]!.process).toBe(o.turns[1]!.process);
+    expect(o.turns[1]!.agent.updates.size).toBe(0);
+  });
+  it("P8b a turn queued behind a running one, aborted while waiting, finishes cancelled without a prompt and frees the next turn", async () => {
+    const { runner, sessions, calls } = setup({ FAKE_GROK_PROMPT: "hang" });
+    const o = observe(sessions);
+    const t1 = await runner.stream("grok-4.7", opts());
+    const queued = new AbortController();
+    const t2 = runner.stream("grok-4.7", opts(queued.signal));
+    await new Promise((x) => setTimeout(x, 200));
+    // Turn 2 waits for turn 1 instead of sending its own prompt.
+    expect(calls("session/prompt")).toHaveLength(1);
+    queued.abort();
+    const t3 = runner.stream("grok-4.7", opts());
+    // End turn 1: consumer cancel sends session/cancel and the stream closes.
+    const r1 = t1.stream.getReader();
+    await r1.read();
+    await r1.cancel();
+    const parts2 = await within(collect((await t2).stream), 3000);
+    expect(parts2).not.toBe("TIMEOUT");
+    expect((parts2 as LanguageModelV3StreamPart[]).at(-1)).toMatchObject({ type: "finish", finishReason: { unified: "other", raw: "cancelled" } });
+    // The turn queued after it still runs and gets its own prompt.
+    const t3s = await within(t3, 3000);
+    expect(t3s).not.toBe("TIMEOUT");
+    const r3 = (t3s as LanguageModelV3StreamResult).stream.getReader();
+    await r3.read();
+    await r3.cancel();
+    await new Promise((x) => setTimeout(x, 200));
+    // Turn 1 + turn 3 prompted; the aborted turn 2 did not. All three released.
+    expect(calls("session/prompt")).toHaveLength(2);
+    expect(o.releases).toBe(3);
+  });
   it("P9 two OpenCode sessions concurrently get separate processes and own updates", async () => {
     const d = mkdtempSync(path.join(tmpdir(), "fx-"));
     cleanups.push(() => rmSync(d, { recursive: true, force: true }));
