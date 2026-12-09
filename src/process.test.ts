@@ -202,10 +202,13 @@ describe("SessionProcesses", () => {
     const processes = manager({ mode: "crash" });
 
     const first = await processes.acquire("ses_1");
-    await waitFor(() => !alive(first.value.pid));
+    // Wait for Node's `exit` event, not the OS: on Windows the pid can be gone before Node reports the exit,
+    // and nothing can know about the crash in between. The next turn still lands in the stderr grace window.
+    await waitFor(() => !first.process.usable);
     const next = await processes.acquire("ses_1");
 
-    expect(next.process.pid).not.toBe(first.process.pid);
+    // Compare the objects: Windows can give the new process the crashed one's pid.
+    expect(next.process).not.toBe(first.process);
   });
 
   it("stops the process when ready throws synchronously", async () => {

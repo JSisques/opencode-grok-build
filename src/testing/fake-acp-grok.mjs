@@ -8,6 +8,8 @@
 // - FAKE_GROK_LOAD_SESSION=off stops advertising the `loadSession` capability.
 // FAKE_GROK_PERMISSION=with-reject|no-reject sends `session/request_permission` during `session/new`
 // (with or without a `reject_once` option) and records the client's answer as method "permission-outcome".
+// `initialize` reports FAKE_GROK_MODELS (comma-separated model IDs, default "grok-4.7") in `_meta.modelState`;
+// FAKE_GROK_MODELS_UPDATE (same format) is sent as an `_x.ai/models/update` notification after `session/new`.
 import { appendFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { agent, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
@@ -29,6 +31,16 @@ function record(method, params) {
   if (process.env.FAKE_GROK_LOG) {
     appendFileSync(process.env.FAKE_GROK_LOG, `${JSON.stringify({ pid: process.pid, method, params })}\n`);
   }
+}
+
+// Same shape as Grok Build's `modelState` (ADR 0001, spike step 1).
+function modelState(ids) {
+  const availableModels = ids.split(",").map((modelId) => ({
+    modelId,
+    name: `Model ${modelId}`,
+    _meta: { totalContextTokens: 256000, supportsReasoningEffort: true, reasoningEfforts: [{ id: "high", value: "high" }] },
+  }));
+  return { currentModelId: availableModels[0]?.modelId, availableModels };
 }
 
 function configOptions() {
@@ -60,6 +72,7 @@ agent({ name: "fake-grok" })
     return {
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: { loadSession: process.env.FAKE_GROK_LOAD_SESSION !== "off" },
+      _meta: { modelState: modelState(process.env.FAKE_GROK_MODELS ?? "grok-4.7") },
     };
   })
   .onRequest("session/new", async ({ params, client }) => {
@@ -75,6 +88,9 @@ agent({ name: "fake-grok" })
         options,
       });
       record("permission-outcome", response);
+    }
+    if (process.env.FAKE_GROK_MODELS_UPDATE) {
+      await client.notify("_x.ai/models/update", modelState(process.env.FAKE_GROK_MODELS_UPDATE));
     }
     return { sessionId: `fake-${process.pid}-${sessions}`, configOptions: configOptions() };
   })

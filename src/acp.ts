@@ -52,8 +52,16 @@ export interface AcpAgent {
   session?: Promise<OpenedSession>;
 }
 
+/** Grok Build's model list notification (spike step 1: the `_x.ai/` prefix, params are a `modelState`). */
+const MODELS_UPDATE = "_x.ai/models/update";
+
+export interface ConnectOptions {
+  /** Receives Grok Build's `modelState`: from `initialize` `_meta.modelState` and each `_x.ai/models/update`. */
+  readonly onModels?: (modelState: unknown) => void;
+}
+
 /** Connects to a started `grok` process through the ACP SDK and runs `initialize`. */
-export async function connectAgent(grok: GrokProcess): Promise<AcpAgent> {
+export async function connectAgent(grok: GrokProcess, options: ConnectOptions = {}): Promise<AcpAgent> {
   const updates = new Set<(notification: SessionNotification) => void>();
   const app = client({ name: CLIENT_NAME })
     .onNotification("session/update", ({ params }) => {
@@ -61,7 +69,8 @@ export async function connectAgent(grok: GrokProcess): Promise<AcpAgent> {
     })
     // Replaced by the tool-bridge policy (issue #8); until then nothing is approved.
     .onRequest("session/request_permission", ({ params }) => deny(params))
-    // Grok's `_x.ai/*` notifications (models, settings, announcements) are not used.
+    .onNotification(MODELS_UPDATE, { parse: (params: unknown) => params }, ({ params }) => options.onModels?.(params))
+    // Grok's other `_x.ai/*` notifications (settings, announcements, MCP status) are not used.
     .onNotification("*", () => {});
   const connection = app.connect(
     ndJsonStream(Writable.toWeb(grok.stdin) as WritableStream<Uint8Array>, Readable.toWeb(grok.stdout) as ReadableStream<Uint8Array>),
@@ -75,6 +84,8 @@ export async function connectAgent(grok: GrokProcess): Promise<AcpAgent> {
     clientCapabilities: {},
     clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
   });
+  const modelState = info._meta?.modelState;
+  if (modelState !== undefined) options.onModels?.(modelState);
   return { connection, info, updates };
 }
 

@@ -1,5 +1,5 @@
 import { Model, type Plugin } from "@opencode/plugin";
-import { type Catalog, type CatalogModel, parseCatalog } from "./catalog.js";
+import type { CatalogModel } from "./catalog.js";
 
 type Context = Parameters<Plugin.Plugin["setup"]>[0];
 
@@ -32,11 +32,12 @@ export function toModel(model: CatalogModel): Model.Info {
   };
 }
 
-/** Adds the provider with the saved catalog. Returns the catalog it registered. */
-export async function registerProvider(ctx: Context): Promise<Catalog> {
-  const catalog = parseCatalog(await ctx.storage.get(CATALOG_KEY));
+/**
+ * Adds the provider with the catalog's current models. OpenCode applies the transform again on
+ * `ctx.provider.reload()`, so it reads the catalog each time instead of capturing one list.
+ */
+export async function registerProvider(ctx: Context, catalog: { readonly models: readonly CatalogModel[] }): Promise<void> {
   await ctx.provider.transform((editor) => {
     editor.add({ info: providerInfo() as never, models: catalog.models.map(toModel) });
   });
-  return catalog;
 }
