@@ -1,0 +1,28 @@
+{
+  "name": "opencode-grok-build",
+  "version": "0.0.0",
+  "description": "OpenCode plugin that integrates Grok Build as an external coding agent over ACP. Work in progress: this release is a placeholder.",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "grok",
+    "grok-build",
+    "acp",
+    "agent-client-protocol"
+  ],
+  "license": "MIT",
+  "author": "Javier Plaza Sisqués",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
