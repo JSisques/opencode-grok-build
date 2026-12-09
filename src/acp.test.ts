@@ -149,6 +149,65 @@ describe("AcpSessions", () => {
     expect(calls("session/new")).toHaveLength(2);
   });
 
+  it("reports a failed initialize to the turn", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_INIT: "fail" });
+    await expect(sessions.open("ses_1", { cwd: dir })).rejects.toThrow("initialize failed");
+    expect(calls("initialize")).toHaveLength(1);
+    expect(calls("session/new")).toEqual([]);
+  });
+
+  it("does not cache a failed session/new: the next turn opens the session on the same process", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_NEW: "fail-once" });
+    await expect(sessions.open("ses_1", { cwd: dir })).rejects.toThrow("session/new failed");
+
+    const turn = await sessions.open("ses_1", { cwd: dir });
+    turn.release();
+
+    expect(calls("initialize")).toHaveLength(1);
+    expect(calls("session/new")).toHaveLength(2);
+    expect(turn.sessionId).toBe(`fake-${turn.process.pid}-1`);
+  });
+
+  it("reports a failed session/set_config_option and keeps the session for the next turn", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_CONFIG: "fail" });
+    await expect(sessions.open("ses_1", { cwd: dir, model: "grok-5" })).rejects.toThrow("set_config_option failed");
+
+    const turn = await sessions.open("ses_1", { cwd: dir });
+    turn.release();
+
+    expect(calls("session/set_config_option")).toHaveLength(1);
+    expect(calls("session/new")).toHaveLength(1);
+    expect(turn.sessionId).toBe(`fake-${turn.process.pid}-1`);
+  });
+
+  it("opens a new session after a restart when the agent does not advertise loadSession", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_LOAD_SESSION: "off" });
+    const first = await sessions.open("ses_1", { cwd: dir });
+    first.release();
+    await first.process.stop("idle");
+
+    const second = await sessions.open("ses_1", { cwd: dir });
+    second.release();
+
+    expect(calls("session/load")).toEqual([]);
+    expect(calls("session/new")).toHaveLength(2);
+    expect(second.sessionId).not.toBe(first.sessionId);
+  });
+
+  it("rejects permission requests with the reject_once option", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PERMISSION: "with-reject" });
+    (await sessions.open("ses_1", { cwd: dir })).release();
+    expect(calls("permission-outcome").map((call) => call.params)).toEqual([
+      { outcome: { outcome: "selected", optionId: "reject-once" } },
+    ]);
+  });
+
+  it("cancels permission requests that offer no reject option, never allowing them", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PERMISSION: "no-reject" });
+    (await sessions.open("ses_1", { cwd: dir })).release();
+    expect(calls("permission-outcome").map((call) => call.params)).toEqual([{ outcome: { outcome: "cancelled" } }]);
+  });
+
   it("logs session IDs without credentials or request payloads", async () => {
     const { dir, sessions, logs } = setup();
     const first = await sessions.open("ses_1", { cwd: dir, mcpServers: MCP_SERVERS, model: "grok-5" });
