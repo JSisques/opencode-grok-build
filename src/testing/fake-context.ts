@@ -16,6 +16,8 @@ interface Hook {
 export interface FakeContextInput {
   options?: Record<string, unknown>;
   storage?: Record<string, unknown>;
+  /** Integration IDs that have an active `/connect` connection. */
+  connected?: readonly string[];
 }
 
 export function createFakeContext(input: FakeContextInput) {
@@ -26,6 +28,10 @@ export function createFakeContext(input: FakeContextInput) {
   const storage = new Map<string, unknown>(Object.entries(input.storage ?? {}));
   const registration = { dispose: async () => {} };
   const subscriptions: Array<{ types?: ReadonlyArray<string>; signal?: AbortSignal }> = [];
+  // OpenCode keeps provider transforms and applies them again on `reload`.
+  const providerTransforms: Array<(editor: unknown) => void> = [];
+  const providerEditor = { add: (entry: ProviderEntry) => providers.set(entry.info.id, entry) };
+  const stats = { providerReloads: 0, storageWrites: 0 };
 
   const context = {
     options: input.options ?? {},
@@ -43,6 +49,7 @@ export function createFakeContext(input: FakeContextInput) {
     storage: {
       get: async (key: string) => storage.get(key),
       set: async (key: string, value: unknown) => {
+        stats.storageWrites += 1;
         storage.set(key, value);
       },
       remove: async (key: string) => {
@@ -52,12 +59,14 @@ export function createFakeContext(input: FakeContextInput) {
     },
     provider: {
       transform: async (callback: (editor: unknown) => void) => {
-        callback({
-          add: (entry: ProviderEntry) => providers.set(entry.info.id, entry),
-        });
+        providerTransforms.push(callback);
+        callback(providerEditor);
         return registration;
       },
-      reload: async () => {},
+      reload: async () => {
+        stats.providerReloads += 1;
+        for (const callback of providerTransforms) callback(providerEditor);
+      },
     },
     integration: {
       transform: async (callback: (editor: unknown) => void) => {
@@ -78,7 +87,8 @@ export function createFakeContext(input: FakeContextInput) {
         return registration;
       },
       connection: {
-        active: async () => undefined,
+        active: async (integrationID: string) =>
+          input.connected?.includes(integrationID) ? { integrationID, id: `con_${integrationID}` } : undefined,
         status: async () => {},
       },
     },
@@ -90,5 +100,5 @@ export function createFakeContext(input: FakeContextInput) {
     },
   } as unknown as Context;
 
-  return { context, providers, integrations, methods, aisdkHooks, storage, subscriptions };
+  return { context, providers, integrations, methods, aisdkHooks, storage, subscriptions, stats };
 }

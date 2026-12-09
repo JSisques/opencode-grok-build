@@ -1,15 +1,15 @@
 /** A model as Grok Build advertises it, kept between starts so OpenCode can list models without running `grok`. */
-export interface CatalogModel {
+export type CatalogModel = {
   readonly id: string;
   readonly name: string;
   /** Reasoning effort levels, in Grok Build's order. Empty when the model has none. */
   readonly efforts: readonly string[];
   readonly contextWindow?: number;
-}
+};
 
-export interface Catalog {
+export type Catalog = {
   readonly models: readonly CatalogModel[];
-}
+};
 
 export const EMPTY_CATALOG: Catalog = { models: [] };
 

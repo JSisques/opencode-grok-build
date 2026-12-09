@@ -3,6 +3,7 @@ import { type AcpAgent, AcpSessions, connectAgent } from "./acp.js";
 import { resolveConfig } from "./config.js";
 import { registerIntegration } from "./integration.js";
 import { GrokBuildLanguageModel, unavailableRunner } from "./language-model.js";
+import { ModelCatalog, probeModels } from "./models.js";
 import { SessionProcesses, stopDeletedSessions } from "./process.js";
 import { PROVIDER_ID, registerProvider } from "./provider.js";
 
@@ -12,14 +13,22 @@ export default Plugin.define({
   id: PLUGIN_ID,
   setup: async (ctx) => {
     const config = resolveConfig(ctx.options ?? {}, process.env);
-    const processes = new SessionProcesses<AcpAgent>({ ...config, ready: connectAgent });
+    const log = (message: string) => console.error(`[${PLUGIN_ID}] ${message}`);
+    const catalog = await ModelCatalog.load(ctx, log);
+    // Every process reports Grok Build's models, at `initialize` and on `_x.ai/models/update`.
+    const onModels = (modelState: unknown) => void catalog.update(modelState);
+    const processes = new SessionProcesses<AcpAgent>({ ...config, ready: (grok) => connectAgent(grok, { onModels }) });
     // The step runner (issue #6) opens each turn's Grok session through `sessions`.
-    const sessions = new AcpSessions(processes, (message) => console.error(`[${PLUGIN_ID}] ${message}`));
+    const sessions = new AcpSessions(processes, log);
     const lifecycle = new AbortController();
     // If the subscription fails, processes still stop when idle or when the plugin unloads.
     void stopDeletedSessions(ctx.event, sessions, lifecycle.signal).catch(() => {});
 
-    await registerProvider(ctx);
+    await registerProvider(ctx, catalog);
+    // In the background: OpenCode's start must not wait for `grok`. Unloading stops the probe process.
+    void probeModels(ctx, processes, catalog).catch((error: unknown) =>
+      log(`could not read the Grok Build models: ${error instanceof Error ? error.message : String(error)}`),
+    );
     await registerIntegration(ctx, config);
     await ctx.aisdk.hook(
       "sdk",
