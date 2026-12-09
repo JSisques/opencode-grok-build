@@ -1,0 +1,62 @@
+{
+  "notifications": [
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": []
+      }
+    },
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": { "type": "text", "text": "The user wants a status update. " },
+        "messageId": "msg_thought_1"
+      }
+    },
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": { "type": "text", "text": "I'll summarize the build output." },
+        "messageId": "msg_thought_1"
+      }
+    },
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "The build " },
+        "messageId": "msg_reply_1"
+      }
+    },
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "passed in 42 seconds." },
+        "messageId": "msg_reply_1"
+      }
+    },
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": { "type": "text", "text": "Tests are green." },
+        "messageId": "msg_reply_2"
+      }
+    },
+    {
+      "sessionId": "ses_01JCQH7T8Z9YW4V2X6M0A3B5",
+      "update": {
+        "sessionUpdate": "usage_update",
+        "used": 8123,
+        "size": 256000
+      }
+    }
+  ],
+  "result": {
+    "stopReason": "end_turn"
+  }
+}

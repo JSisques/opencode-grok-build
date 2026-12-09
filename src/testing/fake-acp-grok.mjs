@@ -10,7 +10,14 @@
 // (with or without a `reject_once` option) and records the client's answer as method "permission-outcome".
 // `initialize` reports FAKE_GROK_MODELS (comma-separated model IDs, default "grok-4.7") in `_meta.modelState`;
 // FAKE_GROK_MODELS_UPDATE (same format) is sent as an `_x.ai/models/update` notification after `session/new`.
-import { appendFileSync } from "node:fs";
+// `session/prompt` switches (FAKE_GROK_PROMPT):
+// - "fail" answers with a JSON-RPC error, like a Grok Build plan limit;
+// - "hang" stays pending until the client sends `session/cancel`, then answers `cancelled`;
+// - "chunk-then-hang" sends one text chunk and then hangs like "hang";
+// - unset: replays FAKE_GROK_FIXTURE (a recorded turn JSON: { notifications: [{ sessionId, update }], result })
+//   as `session/update` notifications and answers with its `result`. With a fixture, `session/new` adopts the
+//   session ID of the first recorded notification so the replayed updates match the turn.
+import { appendFileSync, readFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { agent, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 
@@ -65,6 +72,15 @@ function configOptions() {
   ];
 }
 
+// Read at session/new and session/prompt time, so a fixture written after startup is still picked up.
+function readFixture() {
+  if (!process.env.FAKE_GROK_FIXTURE) return undefined;
+  return JSON.parse(readFileSync(process.env.FAKE_GROK_FIXTURE, "utf8"));
+}
+
+// Hang mode: the pending `session/prompt` resolves when the client sends `session/cancel`.
+let cancelWaiter;
+
 agent({ name: "fake-grok" })
   .onRequest("initialize", ({ params }) => {
     record("initialize", params);
@@ -80,10 +96,12 @@ agent({ name: "fake-grok" })
     newCalls += 1;
     if (process.env.FAKE_GROK_NEW === "fail-once" && newCalls === 1) throw new RequestError(-32603, "session/new failed");
     sessions += 1;
+    // With a fixture, the session ID matches the recorded notifications so the replay fits the turn.
+    const sessionId = readFixture()?.notifications?.[0]?.sessionId ?? `fake-${process.pid}-${sessions}`;
     const options = PERMISSION_OPTIONS[process.env.FAKE_GROK_PERMISSION ?? ""];
     if (options) {
       const response = await client.request("session/request_permission", {
-        sessionId: `fake-${process.pid}-${sessions}`,
+        sessionId,
         toolCall: { toolCallId: "call-1", title: "shell" },
         options,
       });
@@ -92,7 +110,7 @@ agent({ name: "fake-grok" })
     if (process.env.FAKE_GROK_MODELS_UPDATE) {
       await client.notify("_x.ai/models/update", modelState(process.env.FAKE_GROK_MODELS_UPDATE));
     }
-    return { sessionId: `fake-${process.pid}-${sessions}`, configOptions: configOptions() };
+    return { sessionId, configOptions: configOptions() };
   })
   .onRequest("session/load", ({ params }) => {
     record("session/load", params);
@@ -105,5 +123,38 @@ agent({ name: "fake-grok" })
     if (params.configId === "model") state.model = params.value;
     if (params.configId === "reasoning_effort") state.effort = params.value;
     return { configOptions: configOptions() };
+  })
+  .onRequest("session/prompt", async ({ params, client }) => {
+    record("session/prompt", params);
+    const mode = process.env.FAKE_GROK_PROMPT ?? "";
+    if (mode === "fail") {
+      throw new RequestError(-32000, "You've reached your plan's usage limit. Try again later or upgrade your plan.");
+    }
+    if (mode === "chunk-then-hang") {
+      await client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "partial" }, messageId: "m1" },
+      });
+      await new Promise((resolve) => { cancelWaiter = resolve; });
+      cancelWaiter = undefined;
+      return { stopReason: "cancelled" };
+    }
+    if (mode === "hang") {
+      await new Promise((resolve) => { cancelWaiter = resolve; });
+      cancelWaiter = undefined;
+      return { stopReason: "cancelled" };
+    }
+    const fixture = readFixture();
+    if (fixture) {
+      for (const { sessionId, update } of fixture.notifications ?? []) {
+        await client.notify("session/update", { sessionId, update });
+      }
+      return fixture.result;
+    }
+    return { stopReason: "end_turn" };
+  })
+  .onNotification("session/cancel", ({ params }) => {
+    record("session/cancel", params);
+    cancelWaiter?.();
   })
   .connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

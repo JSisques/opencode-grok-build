@@ -1,0 +1,651 @@
+{
+  "recorded": "grok 1.0.106, grok-4.7, reasoning_effort low, one prompt, 2026-12-09",
+  "notifications": [
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "compact",
+            "description": "Compress conversation history to save context window",
+            "input": null
+          },
+          {
+            "name": "always-approve",
+            "description": "Toggle always-approve mode (skip all permission prompts)",
+            "input": {
+              "hint": "on|off"
+            }
+          },
+          {
+            "name": "context",
+            "description": "Show context window usage and session stats",
+            "input": null
+          }
+        ],
+        "_meta": {
+          "tools": [
+            "search_tool",
+            "use_tool"
+          ]
+        }
+      },
+      "_meta": {
+        "totalTokens": 918,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-0",
+        "agentTimestampMs": 1796840433438,
+        "updateType": "AvailableCommandsUpdate",
+        "updateParams": {
+          "commandsCount": 108
+        }
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "compact",
+            "description": "Compress conversation history to save context window",
+            "input": null
+          },
+          {
+            "name": "always-approve",
+            "description": "Toggle always-approve mode (skip all permission prompts)",
+            "input": {
+              "hint": "on|off"
+            }
+          },
+          {
+            "name": "context",
+            "description": "Show context window usage and session stats",
+            "input": null
+          }
+        ],
+        "_meta": {
+          "tools": [
+            "search_tool",
+            "use_tool"
+          ]
+        }
+      },
+      "_meta": {
+        "totalTokens": 918,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-1",
+        "agentTimestampMs": 1796840433480,
+        "updateType": "AvailableCommandsUpdate",
+        "updateParams": {
+          "commandsCount": 108
+        }
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "config_option_update",
+        "configOptions": [
+          {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": "grok-4.7",
+            "options": [
+              {
+                "value": "grok-4.7",
+                "name": "Grok 4.7"
+              }
+            ]
+          },
+          {
+            "id": "reasoning_effort",
+            "name": "Reasoning Effort",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "low",
+            "options": [
+              {
+                "value": "xhigh",
+                "name": "Extra High",
+                "description": "Maximum reasoning for the hardest tasks."
+              },
+              {
+                "value": "high",
+                "name": "High",
+                "description": "Thorough reasoning and quality. Recommended."
+              },
+              {
+                "value": "medium",
+                "name": "Medium",
+                "description": "Strong quality with a faster turnaround."
+              },
+              {
+                "value": "low",
+                "name": "Low",
+                "description": "Fastest responses. Best for simple tasks."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": "The"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-5",
+        "agentTimestampMs": 1796840436667,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 1
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " user"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-6",
+        "agentTimestampMs": 1796840436667,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 2
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " wants"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-7",
+        "agentTimestampMs": 1796840436667,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 3
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " a"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-8",
+        "agentTimestampMs": 1796840436667,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 4
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " simple"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-9",
+        "agentTimestampMs": 1796840436686,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 5
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " hello"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-10",
+        "agentTimestampMs": 1796840436707,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 6
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " in"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-11",
+        "agentTimestampMs": 1796840436707,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 7
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " one"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-12",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 8
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " short"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-13",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 9
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " sentence"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-14",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 10
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": ","
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-15",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 11
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " no"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-16",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 12
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": " tools"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-17",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 13
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_thought_chunk",
+        "content": {
+          "type": "text",
+          "text": "."
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-18",
+        "agentTimestampMs": 1796840436737,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentThoughtChunk",
+        "chunkId": 14
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "Hello"
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-19",
+        "agentTimestampMs": 1796840436762,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentMessageChunk",
+        "chunkId": 15
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "agent_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "."
+        }
+      },
+      "_meta": {
+        "totalTokens": 1022,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-20",
+        "agentTimestampMs": 1796840436762,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AgentMessageChunk",
+        "chunkId": 16
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "compact",
+            "description": "Compress conversation history to save context window",
+            "input": null
+          },
+          {
+            "name": "always-approve",
+            "description": "Toggle always-approve mode (skip all permission prompts)",
+            "input": {
+              "hint": "on|off"
+            }
+          },
+          {
+            "name": "context",
+            "description": "Show context window usage and session stats",
+            "input": null
+          }
+        ],
+        "_meta": {
+          "tools": [
+            "search_tool",
+            "use_tool",
+            "engram__mem_capture_passive",
+            "engram__mem_compare",
+            "engram__mem_consolidate",
+            "engram__mem_context",
+            "engram__mem_current_project",
+            "engram__mem_doctor",
+            "engram__mem_get_observation",
+            "engram__mem_judge",
+            "engram__mem_judge_many",
+            "engram__mem_list_projects",
+            "engram__mem_pin",
+            "engram__mem_review",
+            "engram__mem_save",
+            "engram__mem_save_prompt",
+            "engram__mem_search",
+            "engram__mem_search_prompts",
+            "engram__mem_session_end",
+            "engram__mem_session_finalize",
+            "engram__mem_session_start",
+            "engram__mem_session_summary",
+            "engram__mem_suggest_topic_key",
+            "engram__mem_unpin",
+            "engram__mem_update",
+            "codegraph__codegraph_explore",
+            "context7__resolve-library-id",
+            "context7__query-docs"
+          ]
+        }
+      },
+      "_meta": {
+        "totalTokens": 13049,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-21",
+        "agentTimestampMs": 1796840436784,
+        "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AvailableCommandsUpdate",
+        "updateParams": {
+          "commandsCount": 108
+        }
+      }
+    },
+    {
+      "sessionId": "grok-recorded-session",
+      "update": {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+          {
+            "name": "compact",
+            "description": "Compress conversation history to save context window",
+            "input": null
+          },
+          {
+            "name": "always-approve",
+            "description": "Toggle always-approve mode (skip all permission prompts)",
+            "input": {
+              "hint": "on|off"
+            }
+          },
+          {
+            "name": "context",
+            "description": "Show context window usage and session stats",
+            "input": null
+          }
+        ],
+        "_meta": {
+          "tools": [
+            "search_tool",
+            "use_tool",
+            "engram__mem_capture_passive",
+            "engram__mem_compare",
+            "engram__mem_consolidate",
+            "engram__mem_context",
+            "engram__mem_current_project",
+            "engram__mem_doctor",
+            "engram__mem_get_observation",
+            "engram__mem_judge",
+            "engram__mem_judge_many",
+            "engram__mem_list_projects",
+            "engram__mem_pin",
+            "engram__mem_review",
+            "engram__mem_save",
+            "engram__mem_save_prompt",
+            "engram__mem_search",
+            "engram__mem_search_prompts",
+            "engram__mem_session_end",
+            "engram__mem_session_finalize",
+            "engram__mem_session_start",
+            "engram__mem_session_summary",
+            "engram__mem_suggest_topic_key",
+            "engram__mem_unpin",
+            "engram__mem_update",
+            "codegraph__codegraph_explore",
+            "context7__resolve-library-id",
+            "context7__query-docs"
+          ]
+        }
+      },
+      "_meta": {
+        "totalTokens": 13049,
+        "requestTrimmedTokens": 0,
+        "eventId": "grok-recorded-session-26",
+        "agentTimestampMs": 1796840438990,
+        "streamStartMs": 1796840436665,
+        "turnStartMs": 1796840433499,
+        "updateType": "AvailableCommandsUpdate",
+        "updateParams": {
+          "commandsCount": 108
+        }
+      }
+    }
+  ],
+  "result": {
+    "stopReason": "end_turn",
+    "_meta": {
+      "sessionId": "grok-recorded-session",
+      "requestId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+      "promptId": "7a518171-d5dc-4b01-9f67-4bb8d788e27a",
+      "totalTokens": 13049,
+      "modelId": "grok-4.7",
+      "inputTokens": 13026,
+      "outputTokens": 16,
+      "cachedReadTokens": 1152,
+      "reasoningTokens": 14,
+      "usage": {
+        "inputTokens": 13026,
+        "outputTokens": 16,
+        "totalTokens": 13042,
+        "cachedReadTokens": 1152,
+        "cacheCreationTokens": 0,
+        "reasoningTokens": 14,
+        "modelCalls": 1,
+        "apiDurationMs": 1299,
+        "costUsdTicks": 244200000,
+        "modelUsage": {
+          "grok-4.7": {
+            "inputTokens": 13026,
+            "outputTokens": 16,
+            "totalTokens": 13042,
+            "cachedReadTokens": 1152,
+            "cacheCreationTokens": 0,
+            "reasoningTokens": 14,
+            "modelCalls": 1,
+            "apiDurationMs": 1299,
+            "costUsdTicks": 244200000
+          }
+        },
+        "numTurns": 1
+      }
+    }
+  }
+}
