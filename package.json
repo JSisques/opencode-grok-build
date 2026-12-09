@@ -1,7 +1,7 @@
 {
   "name": "opencode-grok-build",
   "version": "0.0.0",
-  "description": "OpenCode plugin that integrates Grok Build as an external coding agent over ACP. Work in progress: this release is a placeholder.",
+  "description": "OpenCode provider plugin that runs Grok Build models through your own grok CLI login (ACP). Work in progress.",
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -12,10 +12,23 @@
   ],
   "license": "MIT",
   "author": "Javier Plaza Sisqués",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JSisques/opencode-grok-build.git"
+  },
+  "homepage": "https://github.com/JSisques/opencode-grok-build#readme",
+  "bugs": {
+    "url": "https://github.com/JSisques/opencode-grok-build/issues"
+  },
   "type": "module",
-  "main": "index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "files": [
-    "index.js",
+    "dist",
     "README.md",
     "LICENSE"
   ],
@@ -24,5 +37,23 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.13.2",
+    "@ai-sdk/provider": "3.0.19",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opencode/plugin": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
