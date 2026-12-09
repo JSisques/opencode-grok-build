@@ -20,7 +20,7 @@ Objective: OpenCode plugin that registers a `grok-build` model provider backed b
 | ID | Specs | Route | Status | Evidence |
 |----|-------|-------|--------|----------|
 | T1 | S2, S3 | inline | done | RED: `src/index.test.ts` failed (no module); GREEN: `pnpm check` passed; `dist/index.js` imports under Node; `pnpm pack --dry-run` ships `dist`, README, LICENSE |
-| T2 | S4, S5 | inline | pending | |
+| T2 | S4, S5 | inline | done | RED: 4 suites failing (missing modules, empty registrations); GREEN: `pnpm check` 18/18; `dist/index.js` imports under Node |
 | T3 | S6 | inline | pending | |
 | T4 | S9 | inline | pending | |
 | T5 | S7, S8 | inline | pending | |
@@ -36,3 +36,4 @@ Route evidence: no Writer trigger holds (units are sequential and depend on each
 - L4 (2026-12-09, user): "PAra el control de versiones release usaremos release please como en agent-radar".
 - L5 (2026-12-09): ADR 0001 accepted after spike (steps 1–4 passed on Windows, grok 1.0.106). Next: T1 scaffold.
 - L6 (2026-12-09): T1 done. Switched npm → pnpm 12.21.0 to mirror agent-radar. CI matrix runs Windows and Ubuntu. `pnpm-workspace.yaml` keeps pnpm's `minimumReleaseAgeExclude` for the fresh `@opencode/*` and ACP SDK releases. Release needs repo secret `RELEASE_PLEASE_TOKEN` and npm trusted publishing configured for this repo (user action). Next: T2 interfaces and plugin registration.
+- L7 (2026-12-09): T2 done. Public surface: provider `grok-build` (package `aisdk:opencode-grok-build`), `/connect` methods `grok-login` (external) and `grok-login-command` (`[command, "login"]`), options `command` / `idleTimeoutMs` / `startupTimeoutMs`, env `OPENCODE_GROK_PATH`, variants `settings.reasoningEffort`. `StepRunner` is the seam T3–T5 implement; until then `doStream` throws `NotImplementedError`. Assumption to verify in OpenCode at runtime: setting `event.sdk` in the `sdk` hook stops OpenCode from importing `opencode-grok-build` as an AI SDK package (Claude Agent relies on the same). Risk: none. Next: T3 process lifecycle.
