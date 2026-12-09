@@ -13,6 +13,15 @@ const turn: TurnFixture = JSON.parse(
 );
 const updates: SessionUpdate[] = turn.notifications.map((notification) => notification.update);
 
+type GrokTurnFixture = {
+  notifications: Array<{ sessionId: string; update: SessionUpdate }>;
+  result: { stopReason: StopReason; _meta?: { usage?: Record<string, unknown> } };
+};
+
+const grokTurn: GrokTurnFixture = JSON.parse(
+  readFileSync(new URL("./testing/fixtures/grok-turn.json", import.meta.url), "utf8"),
+);
+
 describe("createStreamMapper", () => {
   it("maps a recorded turn to reasoning and text parts", () => {
     const mapper = createStreamMapper();
@@ -179,6 +188,79 @@ describe("mapUsage", () => {
     ).toStrictEqual({
       inputTokens: { total: 200, noCache: undefined, cacheRead: 120, cacheWrite: 7 },
       outputTokens: { total: 90, text: undefined, reasoning: 25 },
+    });
+  });
+});
+
+describe("recorded Grok Build turn (real 1.0.106 recording)", () => {
+  it("maps the real turn to one reasoning part and one text part, ignoring the other updates", () => {
+    const mapper = createStreamMapper();
+    const recorded = grokTurn.notifications.map((notification) => notification.update);
+    const parts = [...recorded.flatMap((update) => mapper.map(update)), ...mapper.finish()];
+
+    // The recording holds 4 available_commands_update, 1 config_option_update, 14 thought chunks,
+    // 2 message chunks and 2 more available_commands_update; only the chunks produce parts.
+    expect(parts.map((part) => part.type)).toEqual([
+      "reasoning-start",
+      "reasoning-delta", "reasoning-delta", "reasoning-delta", "reasoning-delta",
+      "reasoning-delta", "reasoning-delta", "reasoning-delta", "reasoning-delta",
+      "reasoning-delta", "reasoning-delta", "reasoning-delta", "reasoning-delta",
+      "reasoning-delta", "reasoning-delta",
+      "reasoning-end",
+      "text-start",
+      "text-delta", "text-delta",
+      "text-end",
+    ]);
+
+    const started: string[] = [];
+    const ended: string[] = [];
+    const reasoning: string[] = [];
+    const text: string[] = [];
+    for (const part of parts) {
+      if (part.type === "reasoning-start" || part.type === "text-start") started.push(part.id);
+      if (part.type === "reasoning-end" || part.type === "text-end") ended.push(part.id);
+      if (part.type === "reasoning-delta") reasoning.push(part.delta);
+      if (part.type === "text-delta") text.push(part.delta);
+    }
+    expect(started).toEqual(["reasoning-0", "text-1"]);
+    expect(ended).toEqual(["reasoning-0", "text-1"]);
+    expect(reasoning.join("")).toBe("The user wants a simple hello in one short sentence, no tools.");
+    expect(text.join("")).toBe("Hello.");
+  });
+
+  it("ends the recorded turn as stop", () => {
+    expect(mapStopReason(grokTurn.result.stopReason)).toEqual({ unified: "stop", raw: "end_turn" });
+  });
+
+  it("maps the recorded usage from result._meta.usage", () => {
+    expect(mapUsage(grokTurn.result)).toStrictEqual({
+      inputTokens: { total: 13026, noCache: undefined, cacheRead: 1152, cacheWrite: 0 },
+      outputTokens: { total: 16, text: undefined, reasoning: 14 },
+      raw: grokTurn.result._meta?.usage,
+    });
+  });
+
+  it("trusts only finite numbers in _meta.usage and falls back to result.usage when it is absent", () => {
+    expect(
+      mapUsage({
+        stopReason: "end_turn",
+        _meta: { usage: { inputTokens: "13026", outputTokens: Infinity, cachedReadTokens: 5 } },
+      }),
+    ).toStrictEqual({
+      inputTokens: { total: undefined, noCache: undefined, cacheRead: 5, cacheWrite: undefined },
+      outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+      raw: { inputTokens: "13026", outputTokens: Infinity, cachedReadTokens: 5 },
+    });
+
+    expect(
+      mapUsage({
+        stopReason: "end_turn",
+        usage: { totalTokens: 10, inputTokens: 7, outputTokens: 3 },
+        _meta: { totalTokens: 10 },
+      }),
+    ).toStrictEqual({
+      inputTokens: { total: 7, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 3, text: undefined, reasoning: undefined },
     });
   });
 });

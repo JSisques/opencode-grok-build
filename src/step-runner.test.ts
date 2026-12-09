@@ -10,6 +10,7 @@ import { AcpStepRunner } from "./step-runner.js";
 
 const FAKE_ACP_GROK = fileURLToPath(new URL("./testing/fake-acp-grok.mjs", import.meta.url));
 const RECORDED_FIXTURE = fileURLToPath(new URL("./testing/fixtures/acp-turn.json", import.meta.url));
+const GROK_TURN_FIXTURE = fileURLToPath(new URL("./testing/fixtures/grok-turn.json", import.meta.url));
 
 interface Call {
   pid: number;
@@ -114,6 +115,33 @@ describe("AcpStepRunner", () => {
       usage: {
         inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
         outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+      },
+    });
+  });
+
+  it("finishes a replayed real Grok turn with the usage recorded in result._meta", async () => {
+    const { runner } = setup({ FAKE_GROK_FIXTURE: GROK_TURN_FIXTURE });
+    const { stream } = await runner.stream("grok-4.7", callOptions());
+    const parts = await collect(stream);
+
+    expect(parts.map((part) => part.type)).toEqual([
+      "stream-start",
+      "reasoning-start",
+      ...Array(14).fill("reasoning-delta"),
+      "reasoning-end",
+      "text-start", "text-delta", "text-delta", "text-end",
+      "finish",
+    ]);
+    expect(ofType(parts, "reasoning-delta").map((part) => part.delta).join("")).toBe(
+      "The user wants a simple hello in one short sentence, no tools.",
+    );
+    expect(ofType(parts, "text-delta").map((part) => part.delta).join("")).toBe("Hello.");
+    const [finish] = ofType(parts, "finish");
+    expect(finish).toMatchObject({
+      finishReason: { unified: "stop", raw: "end_turn" },
+      usage: {
+        inputTokens: { total: 13026, cacheRead: 1152, cacheWrite: 0 },
+        outputTokens: { total: 16, reasoning: 14 },
       },
     });
   });

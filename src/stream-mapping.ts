@@ -1,6 +1,7 @@
 import type { SessionUpdate, StopReason } from "@agentclientprotocol/sdk";
 import type { Usage } from "@agentclientprotocol/sdk/unstable";
 import type {
+  JSONObject,
   LanguageModelV3FinishReason,
   LanguageModelV3StreamPart,
   LanguageModelV3Usage,
@@ -80,30 +81,45 @@ export function mapStopReason(reason: string): LanguageModelV3FinishReason {
 
 /**
  * A prompt result as the runner receives it. The stable ACP `PromptResponse` has no usage
- * field; the unstable one adds `usage` (experimental, may be null). Both are accepted.
+ * field; the unstable one adds `usage` (experimental, may be null). Both are accepted, along
+ * with the reserved `_meta`, where Grok Build reports its usage.
  */
 export type AcpPromptResult = {
   stopReason: StopReason;
   usage?: Usage | null;
+  _meta?: { [key: string]: unknown } | null;
 };
 
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
 /**
- * Maps prompt-result usage to AI SDK usage. ACP does not separate cached from uncached input
- * tokens, nor text from reasoning output tokens, so those stay undefined rather than guessed.
+ * Maps prompt-result usage to AI SDK usage. Grok Build reports usage in `result._meta.usage`
+ * (untyped; only finite numbers are trusted) and does not send the experimental ACP `usage`,
+ * which stays the fallback. Grok does not split output tokens into text and reasoning counts,
+ * and its cache fields do not document whether uncached input equals `total - cacheRead`, so
+ * `text` and `noCache` stay undefined rather than guessed. `raw` carries Grok's full usage
+ * object (cost ticks, model calls, per-model breakdown); it came from the ACP wire, so it is
+ * JSON-compatible by construction.
  */
 export function mapUsage(result: AcpPromptResult): LanguageModelV3Usage {
-  const usage = result.usage;
-  return {
+  const meta = result._meta?.usage;
+  const grok = typeof meta === "object" && meta !== null && !Array.isArray(meta) ? (meta as JSONObject) : undefined;
+  const acp = grok ? undefined : result.usage;
+  const mapped: LanguageModelV3Usage = {
     inputTokens: {
-      total: usage?.inputTokens,
+      total: grok ? finiteNumber(grok.inputTokens) : acp?.inputTokens,
       noCache: undefined,
-      cacheRead: usage?.cachedReadTokens ?? undefined,
-      cacheWrite: usage?.cachedWriteTokens ?? undefined,
+      cacheRead: grok ? finiteNumber(grok.cachedReadTokens) : (acp?.cachedReadTokens ?? undefined),
+      cacheWrite: grok ? finiteNumber(grok.cacheCreationTokens) : (acp?.cachedWriteTokens ?? undefined),
     },
     outputTokens: {
-      total: usage?.outputTokens,
+      total: grok ? finiteNumber(grok.outputTokens) : acp?.outputTokens,
       text: undefined,
-      reasoning: usage?.thoughtTokens ?? undefined,
+      reasoning: grok ? finiteNumber(grok.reasoningTokens) : (acp?.thoughtTokens ?? undefined),
     },
   };
+  if (grok) mapped.raw = grok;
+  return mapped;
 }
