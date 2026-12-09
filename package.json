@@ -43,7 +43,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "pnpm typecheck && pnpm test && pnpm build"
+    "smoke": "node scripts/smoke-dist.mjs",
+    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm smoke"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.13.2",
