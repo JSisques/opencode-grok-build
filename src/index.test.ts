@@ -42,6 +42,18 @@ describe("plugin entry", () => {
     expect(ctx.methods.get("grok-build")?.[1]).toMatchObject({ command: ["C:\\tools\\grok.exe", "login"] });
   });
 
+  it("follows session deletion while loaded and stops following it on unload", async () => {
+    const ctx = createFakeContext({});
+    const cleanup = await plugin.setup(ctx.context);
+
+    expect(ctx.subscriptions.map((subscription) => subscription.types)).toEqual([["session.deleted"]]);
+    expect(ctx.subscriptions[0]?.signal?.aborted).toBe(false);
+    expect(typeof cleanup).toBe("function");
+
+    await (cleanup as () => Promise<void>)();
+    expect(ctx.subscriptions[0]?.signal?.aborted).toBe(true);
+  });
+
   it("supplies the Grok Build language model only for its own provider", async () => {
     const ctx = createFakeContext({});
     await plugin.setup(ctx.context);
