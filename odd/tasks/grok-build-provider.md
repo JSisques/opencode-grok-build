@@ -25,7 +25,7 @@ Objective: OpenCode plugin that registers a `grok-build` model provider backed b
 | T4 | S9 | inline | pending | |
 | T4.1 (#6) | S9 | delegated (L19) | done | pure mapping (`src/stream-mapping.ts`): RED module missing → GREEN 9/9; `pnpm check` 74/74. Usage from experimental `PromptResponse.usage` (`@agentclientprotocol/sdk/unstable`), absent → undefined |
 | T4.2 (#6) | S9 | delegated (L19) | done | `toAcpPrompt` (`src/prompt.ts`): only the last user message's text, since Grok keeps the history per session; throws `No user text in prompt`. RED module missing → GREEN 4/4; `pnpm check` 78/78 |
-| T4.3 (#6) | S9 | delegated (L19) | pending | step runner: `session/prompt`, updates filtered by session → `ReadableStream`; fake agent replays recorded updates |
+| T4.3 (#6) | S9 | delegated (L19) | done | `AcpStepRunner(sessions, resolveTurn)` (`src/step-runner.ts`): RED module missing → GREEN 11/11, 3 more runs green; `pnpm check` 89/89. Prompt errors and process death become one `error` part with the same error, no retry; abort sends `session/cancel` and finishes `cancelled`; `release()` once. Risk: item 4. Effort not passed yet (T4.4) |
 | T4.4 (#6) | S9 | delegated (L19) | pending | wiring: session ID reaches the runner, `doStream` uses it, runner errors reach OpenCode as-is |
 | T5 | S7, S8 | inline | pending | |
 | T6 | S10 | inline | pending | |
