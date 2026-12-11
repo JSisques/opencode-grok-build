@@ -2,9 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_PROFILE, type AcpAgent, AcpSessions, connectAgent } from "./acp.js";
 import { SessionProcesses } from "./process.js";
+import { type HeldCall, startToolBridge } from "./tool-bridge.js";
 
 const FAKE_ACP_GROK = fileURLToPath(new URL("./testing/fake-acp-grok.mjs", import.meta.url));
 const SECRET = "bridge-secret-123";
@@ -222,5 +224,58 @@ describe("AcpSessions", () => {
       expect(line).not.toContain("mcp__opencode__");
       expect(line).not.toContain(dir);
     }
+  });
+});
+
+describe("fake ACP agent in tool mode (S6)", () => {
+  it("announces a use_tool call, then lists and calls the bridge tool passed in session/new, and reports its result", async () => {
+    const bridge = await startToolBridge();
+    cleanups.push(() => bridge.close());
+    bridge.setTools([{ name: "read", inputSchema: { type: "object", properties: { path: { type: "string" } } } }]);
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PROMPT: "tool", FAKE_GROK_TOOL: "read", FAKE_GROK_TOOL_INPUT: '{"path":"a.txt"}' });
+    const turn = await sessions.open("ses_1", { cwd: dir, mcpServers: [bridge.mcpServer] });
+    cleanups.push(() => turn.release());
+
+    const updates: SessionUpdate[] = [];
+    turn.agent.updates.add((notification) => updates.push(notification.update));
+    const held: HeldCall[] = [];
+    bridge.onCall((call) => held.push(call));
+
+    const prompt = turn.agent.connection.agent.request("session/prompt", {
+      sessionId: turn.sessionId,
+      prompt: [{ type: "text", text: "read a.txt" }],
+    });
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    // The ACP tool_call arrived before the MCP call (spike step 3).
+    expect(updates[0]).toMatchObject({
+      sessionUpdate: "tool_call",
+      toolCallId: "use-1",
+      rawInput: { tool_name: "opencode__read", tool_input: { path: "a.txt" } },
+    });
+    expect(held[0]).toMatchObject({ toolName: "read", input: { path: "a.txt" } });
+    expect(calls("mcp-tools").map((call) => call.params)).toEqual([["read"]]);
+
+    held[0]!.resolve({ content: [{ type: "text", text: "A" }] });
+    await expect(prompt).resolves.toMatchObject({ stopReason: "end_turn" });
+    expect(updates).toContainEqual(expect.objectContaining({ sessionUpdate: "tool_call_update", toolCallId: "use-1", status: "completed" }));
+    expect(updates.at(-1)).toMatchObject({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Tool said: A" } });
+  });
+
+  it("answers cancelled when the client cancels while the bridge holds the call", async () => {
+    const bridge = await startToolBridge();
+    cleanups.push(() => bridge.close());
+    bridge.setTools([{ name: "read", inputSchema: { type: "object" } }]);
+    const { dir, sessions } = setup({ FAKE_GROK_PROMPT: "tool" });
+    const turn = await sessions.open("ses_1", { cwd: dir, mcpServers: [bridge.mcpServer] });
+    cleanups.push(() => turn.release());
+    const held: HeldCall[] = [];
+    bridge.onCall((call) => held.push(call));
+
+    const prompt = turn.agent.connection.agent.request("session/prompt", { sessionId: turn.sessionId, prompt: [{ type: "text", text: "go" }] });
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await turn.agent.connection.agent.notify("session/cancel", { sessionId: turn.sessionId });
+
+    await expect(prompt).resolves.toMatchObject({ stopReason: "cancelled" });
+    await vi.waitFor(() => expect(held[0]!.signal.aborted).toBe(true));
   });
 });
