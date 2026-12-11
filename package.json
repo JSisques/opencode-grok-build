@@ -1,6 +1,6 @@
 {
   "name": "opencode-grok-build",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "OpenCode provider plugin that runs Grok Build models through your own grok CLI login (ACP). Work in progress.",
   "keywords": [
     "opencode",
