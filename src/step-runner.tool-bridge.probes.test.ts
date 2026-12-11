@@ -99,8 +99,12 @@ describe("verifier probes (issue #7)", () => {
     await tick(200);
     await reader.cancel();
     await tick(200);
-    expect(h.releases()).toBe(1);
     expect(answered?.isError).toBe(true);
+    // The session stays leased until Grok ends the cancelled prompt (issue #9).
+    expect(h.releases()).toBe(0);
+    h.prompts[0]!.resolve({ stopReason: "cancelled" });
+    await tick(50);
+    expect(h.releases()).toBe(1);
   });
 
   it("P2 a later turn can use the bridge after a turn ended with an unmatched held call", async () => {

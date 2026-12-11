@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LanguageModelV3CallOptions, LanguageModelV3Prompt, LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { type AcpAgent, AcpSessions, connectAgent } from "./acp.js";
 import { SessionProcesses } from "./process.js";
@@ -73,8 +73,10 @@ function withResult(prompt: LanguageModelV3Prompt, toolCallId: string, value: st
   ];
 }
 
-async function step(runner: AcpStepRunner, prompt: LanguageModelV3Prompt): Promise<LanguageModelV3StreamPart[]> {
-  const { stream } = await runner.stream("grok-4.7", { prompt, tools: TOOLS });
+const CANCELLED_RESULT = { content: [{ type: "text", text: "OpenCode cancelled this tool call" }], isError: true };
+
+async function step(runner: AcpStepRunner, prompt: LanguageModelV3Prompt, abortSignal?: AbortSignal): Promise<LanguageModelV3StreamPart[]> {
+  const { stream } = await runner.stream("grok-4.7", { prompt, tools: TOOLS, abortSignal });
   const parts: LanguageModelV3StreamPart[] = [];
   const reader = stream.getReader();
   for (;;) {
@@ -143,6 +145,27 @@ describe("AcpStepRunner with the tool bridge (issue #7)", () => {
     expect(releases.count).toBe(1);
   });
 
+  it("cancels the prompt and answers the held call as cancelled when OpenCode aborts while the call is held (#9)", async () => {
+    const { runner, calls, releases } = setup();
+    const abort = new AbortController();
+    await step(runner, USER, abort.signal);
+
+    abort.abort();
+
+    await vi.waitFor(() => expect(releases.count).toBe(1));
+    expect(calls("session/cancel")).toHaveLength(1);
+    const answered = calls("mcp-result").map((call) => call.params);
+    expect(answered.length + calls("mcp-cancelled").length).toBe(1);
+    for (const result of answered) expect(result).toEqual(CANCELLED_RESULT);
+    // A cancelled turn is never sent again.
+    expect(calls("session/prompt")).toHaveLength(1);
+
+    // The process and session still serve the next turn.
+    const parts = await step(runner, [...USER, { role: "user", content: [{ type: "text", text: "Again" }] }]);
+    expect(finish(parts)).toMatchObject({ finishReason: { unified: "tool-calls" } });
+    expect(calls("session/prompt")).toHaveLength(2);
+  });
+
   it("answers the held call with an error, cancels the old prompt and runs a new one when the next step brings no result (A4)", async () => {
     const { runner, calls } = setup();
     await step(runner, USER);
@@ -156,7 +179,7 @@ describe("AcpStepRunner with the tool bridge (issue #7)", () => {
     const aborted = calls("mcp-cancelled");
     expect(answered.length + aborted.length).toBe(1);
     for (const result of answered) {
-      expect(result).toEqual({ content: [{ type: "text", text: "OpenCode did not return a result for this tool call" }], isError: true });
+      expect(result).toEqual(CANCELLED_RESULT);
     }
     expect(calls("session/cancel")).toHaveLength(1);
     const prompts = calls("session/prompt");

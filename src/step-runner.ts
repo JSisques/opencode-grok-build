@@ -35,6 +35,19 @@ const PROCESS_EXIT_GRACE_MS = 500;
 const NO_RESULT = "OpenCode did not return a result for this tool call";
 const NO_RESULT_ERROR = { content: [{ type: "text" as const, text: NO_RESULT }], isError: true };
 
+/** The answer to held calls when the turn is cancelled (issue #9). */
+const CANCELLED_ERROR = { content: [{ type: "text" as const, text: "OpenCode cancelled this tool call" }], isError: true };
+
+/**
+ * How long a cancelled prompt may take to end after `session/cancel`. Past it the process is stopped, so
+ * the old prompt's late updates cannot reach the next turn; that turn resumes the session in a new process.
+ */
+const CANCEL_DEADLINE_MS = 10_000;
+
+export interface StepRunnerOptions {
+  readonly cancelDeadlineMs?: number;
+}
+
 /**
  * Runs model steps through Grok Build. A step sends the ACP prompt, maps `session/update` to stream
  * parts and ends with the prompt result. When Grok calls an OpenCode tool through the bridge, the
@@ -57,6 +70,7 @@ export class AcpStepRunner implements StepRunner {
   constructor(
     private readonly sessions: AcpSessions,
     private readonly resolveTurn: TurnResolver,
+    private readonly options: StepRunnerOptions = {},
   ) {}
 
   async stream(modelId: string, options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
@@ -67,9 +81,9 @@ export class AcpStepRunner implements StepRunner {
     if (waiting !== undefined) {
       this.waiting.delete(sessionID);
       const result = trailingToolResults(options.prompt).find((part) => part.toolCallId === waiting.heldToolCallId);
-      if (result !== undefined) return { stream: waiting.resume(result, options) };
-      // OpenCode moved on without running the call: answer it and stop that prompt. The new turn
-      // waits for it to end through the session chain below.
+      if (result !== undefined && !waiting.cancelled) return { stream: waiting.resume(result, options) };
+      // OpenCode moved on without running the call (or the turn was cancelled): answer it and stop
+      // that prompt. The new turn waits for it to end through the session chain below.
       waiting.abandon();
     }
     const prompt = toAcpPrompt(options.prompt);
@@ -92,13 +106,17 @@ export class AcpStepRunner implements StepRunner {
       throw error;
     });
 
-    const turn: Turn = new Turn(session, {
-      waiting: () => this.waiting.set(sessionID, turn),
-      ended: () => {
-        if (this.waiting.get(sessionID) === turn) this.waiting.delete(sessionID);
-        endChain();
+    const turn: Turn = new Turn(
+      session,
+      {
+        waiting: () => this.waiting.set(sessionID, turn),
+        ended: () => {
+          if (this.waiting.get(sessionID) === turn) this.waiting.delete(sessionID);
+          endChain();
+        },
       },
-    });
+      this.options.cancelDeadlineMs ?? CANCEL_DEADLINE_MS,
+    );
     return { stream: turn.start(prompt, options) };
   }
 }
@@ -128,15 +146,25 @@ class Turn {
   /** Updates that arrive while no step reads the turn, mapped when the next step starts. */
   private backlog: SessionUpdate[] = [];
   private held: MatchedCall | undefined;
+  /** The abort signal of the step that ended with the held call: an abort while the call is held cancels the turn. */
+  private heldSignal: AbortSignal | undefined;
   private ended = false;
+  private cancelling = false;
+  private deadline: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly session: TurnSession,
     private readonly events: TurnEvents,
+    private readonly cancelDeadlineMs: number,
   ) {}
 
   get heldToolCallId(): string | undefined {
     return this.held?.toolCallId;
+  }
+
+  /** `session/cancel` was sent; the turn ends when Grok answers the prompt or the deadline passes. */
+  get cancelled(): boolean {
+    return this.cancelling;
   }
 
   /** The first step: sends the prompt. */
@@ -168,19 +196,18 @@ class Turn {
   /** A later step: answers the held call with OpenCode's result and streams the rest of the prompt. */
   resume(result: LanguageModelV3ToolResultPart, options: LanguageModelV3CallOptions): ReadableStream<LanguageModelV3StreamPart> {
     return this.openStep(options, () => {
+      this.unwatchHeldSignal();
       const held = this.held;
       this.held = undefined;
       held?.call.resolve(toCallToolResult(result.output));
       for (const update of this.backlog.splice(0)) this.onUpdate({ sessionId: this.session.sessionId, update });
-      if (options.abortSignal?.aborted) this.cancelPrompt();
+      if (options.abortSignal?.aborted) this.cancel();
     });
   }
 
-  /** OpenCode's next step brought no result: answer the held call with an error and cancel the prompt. */
+  /** OpenCode's next step brought no result: answer the held call as cancelled and cancel the prompt. */
   abandon(): void {
-    this.answerPendingCalls();
-    this.backlog = [];
-    this.cancelPrompt();
+    this.cancel();
   }
 
   private openStep(options: LanguageModelV3CallOptions, begin: () => void): ReadableStream<LanguageModelV3StreamPart> {
@@ -191,7 +218,7 @@ class Turn {
         controller.enqueue({ type: "stream-start", warnings: [] });
         // Grok answers the pending prompt with `cancelled`; that result ends the stream normally.
         const onRequestAborted = () => {
-          if (this.step === step) this.cancelPrompt();
+          if (this.step === step) this.cancel();
         };
         const step: Step = { controller, mapper: createStreamMapper(), options, onRequestAborted };
         this.step = step;
@@ -199,12 +226,11 @@ class Turn {
         begin();
       },
       cancel: () => {
-        // The consumer stopped reading: the cancel algorithm closed the controller, so only
-        // cleanup and the ACP cancel remain.
+        // The consumer stopped reading: the cancel algorithm closed the controller. The turn keeps the
+        // session until Grok ends the prompt, so its late updates cannot reach the next turn.
         if (this.step === undefined || this.ended) return;
         this.detachStep();
-        this.endTurn();
-        this.cancelPrompt();
+        this.cancel();
       },
     });
   }
@@ -217,12 +243,18 @@ class Turn {
       return;
     }
     for (const part of step.mapper.map(notification.update)) step.controller.enqueue(part);
+    // A cancelled turn emits no more tool calls.
+    if (this.cancelling) return;
     const matched = this.matcher.acp(notification.update);
     if (matched !== undefined) this.emitToolCall(matched);
   };
 
   private readonly onBridgeCall = (call: HeldCall) => {
-    // No step reads the turn (abandoned, or waiting on another call): nothing can run this call.
+    if (this.cancelling) {
+      call.resolve(CANCELLED_ERROR);
+      return;
+    }
+    // No step reads the turn (waiting on another call): nothing can run this call.
     if (this.ended || this.step === undefined) {
       call.resolve(NO_RESULT_ERROR);
       return;
@@ -254,6 +286,51 @@ class Turn {
     this.detachStep();
     step.controller.close();
     this.events.waiting();
+    // Some hosts abort the same signal while the tool runs; that abort cancels the turn.
+    const signal = step.options.abortSignal;
+    if (signal === undefined) return;
+    if (signal.aborted) {
+      this.cancel();
+      return;
+    }
+    this.heldSignal = signal;
+    signal.addEventListener("abort", this.onHeldAborted, { once: true });
+  }
+
+  private readonly onHeldAborted = () => {
+    this.heldSignal = undefined;
+    this.cancel();
+  };
+
+  private unwatchHeldSignal(): void {
+    this.heldSignal?.removeEventListener("abort", this.onHeldAborted);
+    this.heldSignal = undefined;
+  }
+
+  /**
+   * Cancels the prompt once (issue #9): held calls get a cancellation result, `session/cancel` goes out,
+   * and the turn ends when Grok answers the prompt. Past the deadline the process is stopped instead.
+   */
+  private cancel(): void {
+    if (this.ended || this.cancelling) return;
+    this.cancelling = true;
+    this.unwatchHeldSignal();
+    this.answerPendingCalls(CANCELLED_ERROR);
+    this.backlog = [];
+    this.cancelPrompt();
+    this.deadline = setTimeout(this.onCancelDeadline, this.cancelDeadlineMs);
+    // The deadline alone must not keep OpenCode running at shutdown.
+    this.deadline.unref();
+  }
+
+  private readonly onCancelDeadline = () => {
+    // Stop first: a stopping process is no longer usable, so the next turn starts a new one.
+    void this.session.process.stop("Grok Build did not end a cancelled turn").catch(() => {});
+    this.finishCancelled();
+  };
+
+  private finishCancelled(): void {
+    this.finish(mapStopReason("cancelled"), mapUsage({ stopReason: "cancelled" }));
   }
 
   private onPromptResult(result: AcpPromptResult): void {
@@ -263,6 +340,11 @@ class Turn {
 
   private onPromptError(error: unknown): void {
     if (this.ended) return;
+    // The user stopped this turn: it ends cancelled, never as an error a host could retry.
+    if (this.cancelling) {
+      this.finishCancelled();
+      return;
+    }
     const { session } = this;
     if (!session.agent.connection.signal.aborted) {
       // A genuine Grok error response (plan limits included) reaches the consumer as-is; never retried.
@@ -277,7 +359,10 @@ class Turn {
     session.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   }
 
-  private readonly onProcessDied = () => this.finishWithError(this.session.signal.reason);
+  private readonly onProcessDied = () => {
+    if (this.cancelling) this.finishCancelled();
+    else this.finishWithError(this.session.signal.reason);
+  };
 
   /** Ends the prompt: the reading step, if any, gets the finish part. */
   private finish(finishReason: ReturnType<typeof mapStopReason>, usage: ReturnType<typeof mapUsage>): void {
@@ -318,6 +403,8 @@ class Turn {
   private endTurn(): void {
     if (this.ended) return;
     this.ended = true;
+    clearTimeout(this.deadline);
+    this.unwatchHeldSignal();
     const { session } = this;
     session.agent.updates.delete(this.onUpdate);
     session.signal.removeEventListener("abort", this.onProcessDied);
@@ -333,11 +420,11 @@ class Turn {
    * Answers, with an error, both the call emitted to OpenCode and the MCP call still waiting for its ACP
    * `tool_call`; otherwise the bridge's single slot would stay taken for the rest of the process.
    */
-  private answerPendingCalls(): void {
+  private answerPendingCalls(answer = NO_RESULT_ERROR): void {
     const held = this.held;
     this.held = undefined;
-    held?.call.resolve(NO_RESULT_ERROR);
-    this.matcher.takeWaiting()?.resolve(NO_RESULT_ERROR);
+    held?.call.resolve(answer);
+    this.matcher.takeWaiting()?.resolve(answer);
   }
 
   // The connection may already be gone when the process died; a rejected notification is fine.

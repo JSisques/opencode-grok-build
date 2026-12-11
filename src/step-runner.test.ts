@@ -226,6 +226,42 @@ describe("AcpStepRunner", () => {
     expect(cancels[0]?.params).toEqual({ sessionId: observed.turns[0]?.sessionId });
   });
 
+  it("holds the next turn until Grok ends a cancelled prompt, so its late updates never reach the next turn", async () => {
+    const { runner, calls } = setup({ FAKE_GROK_PROMPT: "cancel-late" });
+    const first = await runner.stream("grok-4.7", callOptions());
+    const reader = first.stream.getReader();
+    await reader.read();
+    await reader.cancel();
+
+    const { stream } = await runner.stream("grok-4.7", callOptions());
+    const parts = await collect(stream);
+
+    expect(ofType(parts, "text-delta").map((part) => part.delta)).toEqual(["fresh"]);
+    expect(ofType(parts, "finish")[0]).toMatchObject({ finishReason: { unified: "stop", raw: "end_turn" } });
+    expect(calls("session/cancel")).toHaveLength(1);
+    expect(calls("session/prompt")).toHaveLength(2);
+  });
+
+  it("stops the process when Grok never ends a cancelled prompt, and the next turn resumes the session", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PROMPT: "ignore-cancel" });
+    const runner = new AcpStepRunner(sessions, async () => ({ sessionID: "ses_test", cwd: dir }), { cancelDeadlineMs: 300 });
+    const abort = new AbortController();
+    const { stream } = await runner.stream("grok-4.7", callOptions(abort.signal));
+    const collected = collect(stream);
+    abort.abort();
+    const parts = await collected;
+
+    expect(parts.map((part) => part.type)).toEqual(["stream-start", "finish"]);
+    expect(ofType(parts, "finish")[0]).toMatchObject({ finishReason: { unified: "other", raw: "cancelled" } });
+
+    const next = await collect((await runner.stream("grok-4.7", callOptions())).stream);
+    expect(ofType(next, "finish")[0]).toMatchObject({ finishReason: { unified: "stop", raw: "end_turn" } });
+    const prompts = calls("session/prompt");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]!.pid).not.toBe(prompts[0]!.pid);
+    expect(calls("session/load")).toHaveLength(1);
+  });
+
   it("releases the turn session exactly once when the turn succeeds", async () => {
     const { runner, sessions } = setup({ FAKE_GROK_FIXTURE: RECORDED_FIXTURE });
     const observed = observeTurns(sessions);
