@@ -219,6 +219,16 @@ describe("startToolBridge", () => {
     expect((await client.listTools()).tools).toStrictEqual([]);
   });
 
+  it("reports whether a tool is listed for the current step (issue #8)", async () => {
+    const bridge = await startBridge();
+    expect(bridge.lists("read")).toBe(false);
+    bridge.setTools([{ name: "read", inputSchema: { type: "object" } }]);
+    expect(bridge.lists("read")).toBe(true);
+    expect(bridge.lists("write")).toBe(false);
+    bridge.setTools([]);
+    expect(bridge.lists("read")).toBe(false);
+  });
+
   it("answers tools/call at once with an error while no handler is set (T1; T2 replaces it)", async () => {
     const bridge = await startBridge();
     bridge.setTools([{ name: "read", inputSchema: { type: "object" } }]);

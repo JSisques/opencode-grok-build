@@ -8,11 +8,10 @@ import {
   type NewSessionRequest,
   ndJsonStream,
   PROTOCOL_VERSION,
-  type RequestPermissionRequest,
-  type RequestPermissionResponse,
   type SessionConfigOption,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
+import { answerPermission } from "./permissions.js";
 import type { GrokProcess, SessionProcesses } from "./process.js";
 import type { ToolBridge } from "./tool-bridge.js";
 
@@ -90,8 +89,8 @@ async function initializeAgent(grok: GrokProcess, options: ConnectOptions, bridg
     .onNotification("session/update", ({ params }) => {
       for (const listener of updates) listener(params);
     })
-    // Replaced by the tool-bridge policy (issue #8); until then nothing is approved.
-    .onRequest("session/request_permission", ({ params }) => deny(params))
+    // OpenCode is the single approval point: only bridge tool calls are allowed, once (issue #8).
+    .onRequest("session/request_permission", ({ params }) => answerPermission(params, bridge && ((name) => bridge.lists(name))))
     .onNotification(MODELS_UPDATE, { parse: (params: unknown) => params }, ({ params }) => options.onModels?.(params))
     // Grok's other `_x.ai/*` notifications (settings, announcements, MCP status) are not used.
     .onNotification("*", () => {});
@@ -110,11 +109,6 @@ async function initializeAgent(grok: GrokProcess, options: ConnectOptions, bridg
   const modelState = info._meta?.modelState;
   if (modelState !== undefined) options.onModels?.(modelState);
   return { connection, info, updates, ...(bridge === undefined ? {} : { bridge }) };
-}
-
-function deny(request: RequestPermissionRequest): RequestPermissionResponse {
-  const reject = request.options.find((option) => option.kind === "reject_once");
-  return { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
 }
 
 export interface OpenOptions {

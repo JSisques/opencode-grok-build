@@ -6,8 +6,9 @@
 // - FAKE_GROK_NEW=fail-once makes the first `session/new` of each process fail;
 // - FAKE_GROK_CONFIG=fail makes `session/set_config_option` fail;
 // - FAKE_GROK_LOAD_SESSION=off stops advertising the `loadSession` capability.
-// FAKE_GROK_PERMISSION=with-reject|no-reject sends `session/request_permission` during `session/new`
-// (with or without a `reject_once` option) and records the client's answer as method "permission-outcome".
+// FAKE_GROK_PERMISSION=with-reject|no-reject sends `session/request_permission` for a built-in `shell` call during
+// `session/new` (with or without a `reject_once` option) and records the client's answer as method "permission-outcome";
+// FAKE_GROK_PERMISSION=bridge-tool sends the request Grok Build sends before a bridge `use_tool` call (spike step 4).
 // `initialize` reports FAKE_GROK_MODELS (comma-separated model IDs, default "grok-4.7") in `_meta.modelState`;
 // FAKE_GROK_MODELS_UPDATE (same format) is sent as an `_x.ai/models/update` notification after `session/new`.
 // `session/prompt` switches (FAKE_GROK_PROMPT):
@@ -39,6 +40,16 @@ const PERMISSION_OPTIONS = {
   ],
   "no-reject": [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
 };
+PERMISSION_OPTIONS["bridge-tool"] = PERMISSION_OPTIONS["with-reject"];
+
+function permissionToolCall(mode) {
+  if (mode !== "bridge-tool") return { toolCallId: "call-1", title: "shell" };
+  return {
+    toolCallId: "call-1",
+    title: "opencode__read",
+    rawInput: { variant: "UseTool", tool_name: "opencode__read", tool_input: { path: "a.txt" } },
+  };
+}
 
 function record(method, params) {
   if (process.env.FAKE_GROK_LOG) {
@@ -168,7 +179,7 @@ agent({ name: "fake-grok" })
     if (options) {
       const response = await client.request("session/request_permission", {
         sessionId,
-        toolCall: { toolCallId: "call-1", title: "shell" },
+        toolCall: permissionToolCall(process.env.FAKE_GROK_PERMISSION),
         options,
       });
       record("permission-outcome", response);

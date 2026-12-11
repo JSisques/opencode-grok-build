@@ -66,6 +66,8 @@ export interface ToolBridge {
   readonly mcpServer: McpServer;
   /** Replaces the tools listed from now on: the OpenCode tools offered for the current step. */
   setTools(tools: readonly BridgeTool[]): void;
+  /** True when the current step lists the OpenCode tool `name`; the permission policy allows only these (issue #8). */
+  lists(name: string): boolean;
   /** Sets the handler that receives held calls, or clears it with `undefined`. One call is held at a time. */
   onCall(handler: ((call: HeldCall) => void) | undefined): void;
   /** Stops listening; later requests fail to connect. */
@@ -188,6 +190,9 @@ export async function startToolBridge(): Promise<ToolBridge> {
     },
     setTools(tools) {
       listed = [...tools];
+    },
+    lists(name) {
+      return listed.some((tool) => tool.name === name);
     },
     onCall(handler) {
       callHandler = handler;
