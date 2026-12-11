@@ -42,6 +42,11 @@ export class ToolCallMatcher {
 
     const waiting = this.waiting;
     if (waiting === undefined) return undefined;
+    // Its client went away: a match would make OpenCode run a tool whose result nobody reads.
+    if (waiting.signal.aborted) {
+      this.waiting = undefined;
+      return undefined;
+    }
     const match = this.take(waiting.toolName);
     if (match === undefined) return undefined;
     this.waiting = undefined;
@@ -54,6 +59,13 @@ export class ToolCallMatcher {
     if (match !== undefined) return match(call);
     this.waiting = call;
     return undefined;
+  }
+
+  /** Removes and returns the MCP call still waiting for its ACP `tool_call`, so its owner can answer it. */
+  takeWaiting(): HeldCall | undefined {
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    return waiting;
   }
 
   /** Takes the oldest announced call with `toolName`, dropping older ones: they never reached the bridge. */

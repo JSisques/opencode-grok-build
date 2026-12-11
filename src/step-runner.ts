@@ -33,6 +33,7 @@ const PROCESS_EXIT_GRACE_MS = 500;
 
 /** The answer to a held call when OpenCode's next step carries no result for it (issue #7, A4). */
 const NO_RESULT = "OpenCode did not return a result for this tool call";
+const NO_RESULT_ERROR = { content: [{ type: "text" as const, text: NO_RESULT }], isError: true };
 
 /**
  * Runs model steps through Grok Build. A step sends the ACP prompt, maps `session/update` to stream
@@ -177,10 +178,8 @@ class Turn {
 
   /** OpenCode's next step brought no result: answer the held call with an error and cancel the prompt. */
   abandon(): void {
-    const held = this.held;
-    this.held = undefined;
+    this.answerPendingCalls();
     this.backlog = [];
-    held?.call.resolve({ content: [{ type: "text", text: NO_RESULT }], isError: true });
     this.cancelPrompt();
   }
 
@@ -223,7 +222,11 @@ class Turn {
   };
 
   private readonly onBridgeCall = (call: HeldCall) => {
-    if (this.ended) return;
+    // No step reads the turn (abandoned, or waiting on another call): nothing can run this call.
+    if (this.ended || this.step === undefined) {
+      call.resolve(NO_RESULT_ERROR);
+      return;
+    }
     const matched = this.matcher.mcp(call);
     if (matched !== undefined) this.emitToolCall(matched);
   };
@@ -232,7 +235,7 @@ class Turn {
   private emitToolCall(matched: MatchedCall): void {
     const step = this.step;
     if (step === undefined) {
-      matched.call.resolve({ content: [{ type: "text", text: NO_RESULT }], isError: true });
+      matched.call.resolve(NO_RESULT_ERROR);
       return;
     }
     this.held = matched;
@@ -320,12 +323,21 @@ class Turn {
     session.signal.removeEventListener("abort", this.onProcessDied);
     session.agent.bridge?.onCall(undefined);
     // A call still held when the prompt ends has nobody left to answer it.
-    const held = this.held;
-    this.held = undefined;
-    held?.call.resolve({ content: [{ type: "text", text: NO_RESULT }], isError: true });
+    this.answerPendingCalls();
     this.backlog = [];
     session.release();
     this.events.ended();
+  }
+
+  /**
+   * Answers, with an error, both the call emitted to OpenCode and the MCP call still waiting for its ACP
+   * `tool_call`; otherwise the bridge's single slot would stay taken for the rest of the process.
+   */
+  private answerPendingCalls(): void {
+    const held = this.held;
+    this.held = undefined;
+    held?.call.resolve(NO_RESULT_ERROR);
+    this.matcher.takeWaiting()?.resolve(NO_RESULT_ERROR);
   }
 
   // The connection may already be gone when the process died; a rejected notification is fine.

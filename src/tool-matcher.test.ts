@@ -71,6 +71,27 @@ describe("ToolCallMatcher (S4)", () => {
     expect(matcher.mcp(held("read"))?.toolCallId).toBe("call-1");
   });
 
+  it("hands the waiting MCP call to its owner once, so it can be answered", () => {
+    const matcher = new ToolCallMatcher();
+    const call = held("read");
+    matcher.mcp(call);
+
+    expect(matcher.takeWaiting()).toBe(call);
+    expect(matcher.takeWaiting()).toBeUndefined();
+    // Taken: a later ACP tool_call no longer completes it.
+    expect(matcher.acp(useTool("call-1", "read"))).toBeUndefined();
+  });
+
+  it("drops a waiting MCP call whose client went away instead of matching it", () => {
+    const matcher = new ToolCallMatcher();
+    const controller = new AbortController();
+    matcher.mcp({ ...held("read"), signal: controller.signal });
+    controller.abort();
+
+    expect(matcher.acp(useTool("call-1", "read"))).toBeUndefined();
+    expect(matcher.takeWaiting()).toBeUndefined();
+  });
+
   it("does not match the same ACP tool_call twice", () => {
     const matcher = new ToolCallMatcher();
     matcher.acp(useTool("call-1", "read"));
