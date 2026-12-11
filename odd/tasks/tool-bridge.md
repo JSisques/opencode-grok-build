@@ -27,8 +27,8 @@ Assumptions (not in the issue, to confirm against real Grok later):
 
 | ID | Specs | Files | Risk | Route | Status | Commit |
 |----|-------|-------|------|-------|--------|--------|
-| T1 | S1, S2, S7 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 2 (bearer secret guard) | delegated | pending | |
-| T2 | S3, S5 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 4 (held requests) | delegated | pending | |
+| T1 | S1, S2, S7 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 2 (bearer secret guard) | delegated | done (RED module missing → GREEN 8/8; verify: no blockers) | `f700111` |
+| T2 | S3, S5 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 4 (held requests) | delegated | in progress | |
 | T3 | S4 | `src/tool-matcher.ts`, `src/tool-matcher.test.ts` | none | delegated | pending | |
 | T4 | S3 | `src/prompt.ts`, `src/prompt.test.ts` | none | delegated | pending | |
 | T5 | S6 | `src/testing/fake-acp-grok.mjs`, `src/testing/fake-acp-grok.test.ts` | none | delegated | pending | |
@@ -43,3 +43,6 @@ Route evidence: full delegation mode requested for this issue (L1); explore and 
 
 - L1 (2026-12-10, user): "# Full Delegation Mode\n\nInput: https://github.com/JSisques/opencode-grok-build/issues/7" (full-delegation instructions in the conversation).
 - L2 (2026-12-10): Explore (Engram `architecture/tool-bridge-issue-7`): no bridge code exists; `OpenOptions.mcpServers` is forwarded to `session/new`/`session/load` (src/acp.ts:104-171) but `AcpStepRunner` passes none (src/step-runner.ts:64); stream mapper drops `tool_call` updates (src/stream-mapping.ts:40-43); `toAcpPrompt` throws on tool-result-only prompts (src/prompt.ts:10-19); `GrokProcess.lease()` is meant to be held by held tool calls (src/process.ts:195-209); `@modelcontextprotocol/sdk` ^1.32.2 already a dependency; Node `http.Server.requestTimeout` defaults to 300 s (must be disabled for S5); MCP SDK client request timeout 60 s (client side only); Grok's MCP tool timeout 6000 s (ADR line 143). Fake ACP agent has no MCP client. Split into T1–T9.
+- L3 (2026-12-10): T1 `f700111`. Independent verifier (item 2): S1, S2, S7 met, no blockers; auth probes (case, length, scheme, methods, paths, duplicate headers) all 401. Advisory: an authenticated request with a malformed target (`POST http://[`) gets no response and raises an unhandled rejection; fix and the verifier's regression tests folded into T2. T1 schema default replaced schemas without `type`; fix folded into T2. Scratch removed.
+- L4 (2026-12-10, user): "PAra luego continuamos". T2 worker (session `ses_da0e3cd09ffeSto9zvZIkDb3IN`) asked to stop; its edits stay uncommitted in `src/tool-bridge.ts` and `src/tool-bridge.test.ts`. Resume: `git status` / `git diff --stat`, rerun `pnpm vitest run src/tool-bridge.test.ts` and `pnpm exec tsc --noEmit`, finish T2 (held calls, S5 timeouts, schema merge, malformed-URL 400, verifier tests), gate and commit, then T3–T9 one worker at a time, final Opus verify over `4e0367f..HEAD`.
+- L5 (2026-12-10): T2 worker stopped with the implementation complete (held calls, `BRIDGE_SERVER_TIMEOUTS`, schema merge, 400 for a malformed target, verifier regressions). Last run 20/21: the disconnect test failed because undici keeps the pooled socket after `client.close()`; the test was rewritten to destroy a raw socket but NOT re-run. `tsc --noEmit` not run. Next: rerun both, gate, commit T2. Worker scratch removed.

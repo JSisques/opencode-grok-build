@@ -4,15 +4,34 @@ import type { McpServer } from "@agentclientprotocol/sdk";
 import type { LanguageModelV3CallOptions, LanguageModelV3FunctionTool } from "@ai-sdk/provider";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  type CallToolResult,
+  type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
 
 const LOOPBACK = "127.0.0.1";
 const MCP_PATH = "/mcp";
 /** The MCP server name Grok sees; the agent profile allows `mcp__opencode__*` (ADR 0001, D3). */
 const SERVER_NAME = "opencode";
 const BEARER_PREFIX = "Bearer ";
-/** T1: calls are held and resolved by the next `doStream` in T2. */
-const NOT_IMPLEMENTED = "not implemented yet";
+/** Answers for `tools/call` requests the bridge cannot hold (S3). */
+const NO_HANDLER = "No OpenCode step is waiting for tool calls";
+const ONE_CALL_AT_A_TIME = "Only one tool call at a time";
+const BRIDGE_CLOSED = "Tool bridge closed";
+
+/**
+ * Timeout settings the bridge's http server applies (S5): held tool calls wait minutes on this server,
+ * so the request timeout is off; the other values are Node's defaults, which only bound the wait for
+ * the request headers and idle keep-alive connections.
+ */
+export const BRIDGE_SERVER_TIMEOUTS = {
+  requestTimeout: 0,
+  headersTimeout: 60_000,
+  timeout: 0,
+  keepAliveTimeout: 5_000,
+} as const;
 
 /** One OpenCode tool as the bridge lists it: plain JSON Schema, the shape OpenCode already provides. */
 export interface BridgeTool {
@@ -21,12 +40,34 @@ export interface BridgeTool {
   readonly inputSchema: Record<string, unknown>;
 }
 
+/** A `tools/call` the bridge holds until OpenCode answers it (S3). */
+export interface HeldCall {
+  readonly toolName: string;
+  /** The `arguments` of the `tools/call`. */
+  readonly input: unknown;
+  /** Aborts if the HTTP client disconnects or the bridge closes. */
+  readonly signal: AbortSignal;
+  /** Answers the call with `result`. Idempotent: later calls are ignored. */
+  resolve(result: CallToolResult): void;
+}
+
+/** The bridge's bookkeeping for one held call. */
+interface HeldEntry {
+  readonly controller: AbortController;
+  readonly res: ServerResponse;
+  settled: boolean;
+  /** Settles the pending JSON-RPC response exactly once and frees the slot. */
+  settle(result: CallToolResult): void;
+}
+
 /** The loopback MCP server of one Grok process (ADR 0001, D3; issue #7 S1, S2, S7). */
 export interface ToolBridge {
   /** The ACP `mcpServers` entry to pass in `session/new`. */
   readonly mcpServer: McpServer;
   /** Replaces the tools listed from now on: the OpenCode tools offered for the current step. */
   setTools(tools: readonly BridgeTool[]): void;
+  /** Sets the handler that receives held calls, or clears it with `undefined`. One call is held at a time. */
+  onCall(handler: ((call: HeldCall) => void) | undefined): void;
   /** Stops listening; later requests fail to connect. */
   close(): Promise<void>;
 }
@@ -39,13 +80,18 @@ export interface ToolBridge {
 export async function startToolBridge(): Promise<ToolBridge> {
   const secret = randomBytes(32).toString("hex");
   let listed: readonly BridgeTool[] = [];
+  let callHandler: ((call: HeldCall) => void) | undefined;
+  let held: HeldEntry | undefined;
   const liveTransports = new Set<StreamableHTTPServerTransport>();
 
   const http = createServer((req, res) => {
     void handle(req, res);
   });
-  // Held tool calls (T2) wait minutes on this server; Node's 300 s request timeout would kill them (S5).
-  http.requestTimeout = 0;
+  // Held tool calls wait minutes on this server; Node's defaults would end them (S5).
+  http.requestTimeout = BRIDGE_SERVER_TIMEOUTS.requestTimeout;
+  http.headersTimeout = BRIDGE_SERVER_TIMEOUTS.headersTimeout;
+  http.timeout = BRIDGE_SERVER_TIMEOUTS.timeout;
+  http.keepAliveTimeout = BRIDGE_SERVER_TIMEOUTS.keepAliveTimeout;
 
   await new Promise<void>((resolve, reject) => {
     http.once("error", reject);
@@ -68,7 +114,13 @@ export async function startToolBridge(): Promise<ToolBridge> {
       res.writeHead(401).end();
       return;
     }
-    const { pathname } = new URL(req.url ?? "/", `http://${LOOPBACK}`);
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", `http://${LOOPBACK}`).pathname;
+    } catch {
+      res.writeHead(400).end(); // unparsable request target
+      return;
+    }
     if (pathname !== MCP_PATH) {
       res.writeHead(404).end();
       return;
@@ -78,10 +130,43 @@ export async function startToolBridge(): Promise<ToolBridge> {
     liveTransports.add(transport);
     const server = new Server({ name: SERVER_NAME, version: "0.0.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: listed.map(listedTool) }));
-    server.setRequestHandler(CallToolRequestSchema, () => ({
-      content: [{ type: "text", text: NOT_IMPLEMENTED }],
-      isError: true,
-    }));
+    server.setRequestHandler(CallToolRequestSchema, (request) => {
+      const { name, arguments: input } = request.params;
+      const error = (text: string): CallToolResult => ({ content: [{ type: "text", text }], isError: true });
+
+      const handler = callHandler;
+      if (handler === undefined) return error(NO_HANDLER);
+      if (!listed.some((tool) => tool.name === name)) return error(`Unknown tool: ${name}`);
+      if (held !== undefined) return error(ONE_CALL_AT_A_TIME);
+
+      // The call is held: the JSON-RPC response waits until OpenCode answers (S3).
+      return new Promise<CallToolResult>((settleRequest) => {
+        const controller = new AbortController();
+        const entry: HeldEntry = {
+          controller,
+          res,
+          settled: false,
+          settle(result) {
+            if (entry.settled) return;
+            entry.settled = true;
+            if (held === entry) held = undefined;
+            settleRequest(result);
+          },
+        };
+        held = entry;
+        // The client went away before the result arrived: abort the hold and free the slot.
+        // Listen on the response: the request emits `close` once its body is read, which already
+        // happened here. `settled` is set before any response is written, so an unsettled close
+        // means the connection died mid-hold.
+        res.once("close", () => {
+          if (entry.settled) return;
+          entry.settled = true;
+          if (held === entry) held = undefined;
+          controller.abort();
+        });
+        handler({ toolName: name, input, signal: controller.signal, resolve: entry.settle });
+      });
+    });
     try {
       await server.connect(transport);
       await transport.handleRequest(req, res);
@@ -104,9 +189,25 @@ export async function startToolBridge(): Promise<ToolBridge> {
     setTools(tools) {
       listed = [...tools];
     },
+    onCall(handler) {
+      callHandler = handler;
+    },
     async close() {
       if (closing) return;
       closing = true;
+      const entry = held;
+      if (entry !== undefined) {
+        entry.settle({ content: [{ type: "text", text: BRIDGE_CLOSED }], isError: true });
+        entry.controller.abort();
+        // Let the error result reach the client before the connections drop.
+        await new Promise<void>((done) => {
+          if (entry.res.writableEnded || entry.res.destroyed) done();
+          else {
+            entry.res.once("finish", done);
+            entry.res.once("close", done);
+          }
+        });
+      }
       await Promise.all([...liveTransports].map((transport) => transport.close()));
       http.close();
       // Drop keep-alive connections so the port is really free and clients see a refused connection.
@@ -128,8 +229,8 @@ function listedTool(tool: BridgeTool): Tool {
   return {
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    // The MCP tool schema requires `type: "object"`; a schema missing it gets the default.
-    inputSchema: (tool.inputSchema.type === undefined ? { type: "object" } : tool.inputSchema) as Tool["inputSchema"],
+    // The MCP tool schema requires `type: "object"`; a schema missing it keeps its other keys and gains the default.
+    inputSchema: (tool.inputSchema.type === undefined ? { type: "object", ...tool.inputSchema } : tool.inputSchema) as Tool["inputSchema"],
   };
 }
 
