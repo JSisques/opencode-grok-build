@@ -6,7 +6,7 @@ import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_PROFILE, type AcpAgent, AcpSessions, connectAgent } from "./acp.js";
 import { SessionProcesses } from "./process.js";
-import { type HeldCall, startToolBridge, type ToolBridge } from "./tool-bridge.js";
+import { type BridgeTool, type HeldCall, startToolBridge, type ToolBridge } from "./tool-bridge.js";
 
 /** True once nothing accepts connections on the bridge's port. */
 async function bridgeClosed(bridge: ToolBridge): Promise<boolean> {
@@ -35,7 +35,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function setup(env: Record<string, string> = {}, bridges?: ToolBridge[]) {
+function setup(env: Record<string, string> = {}, bridges?: ToolBridge[], tools: BridgeTool[] = []) {
   const dir = mkdtempSync(path.join(tmpdir(), "grok-acp-"));
   const logFile = path.join(dir, "calls.jsonl");
   // With `bridges`, every process gets its own tool bridge, recorded in start order.
@@ -44,6 +44,7 @@ function setup(env: Record<string, string> = {}, bridges?: ToolBridge[]) {
       ? undefined
       : async () => {
           const bridge = await startToolBridge();
+          bridge.setTools(tools);
           bridges.push(bridge);
           return bridge;
         };
@@ -300,6 +301,30 @@ describe("tool bridge per grok process (S1)", () => {
 
     await expect(pending).resolves.toMatchObject({ isError: true, content: [{ type: "text", text: "Tool bridge closed" }] });
     expect(held[0]!.signal.aborted).toBe(true);
+  });
+
+  it("allows a listed bridge tool call's permission request once (issue #8)", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PERMISSION: "bridge-tool" }, [], [{ name: "read", inputSchema: { type: "object" } }]);
+    (await sessions.open("ses_1", { cwd: dir })).release();
+    expect(calls("permission-outcome").map((call) => call.params)).toEqual([{ outcome: { outcome: "selected", optionId: "allow-once" } }]);
+  });
+
+  it("denies a bridge tool call the bridge does not list for the step (issue #8)", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PERMISSION: "bridge-tool" }, [], [{ name: "write", inputSchema: { type: "object" } }]);
+    (await sessions.open("ses_1", { cwd: dir })).release();
+    expect(calls("permission-outcome").map((call) => call.params)).toEqual([{ outcome: { outcome: "selected", optionId: "reject-once" } }]);
+  });
+
+  it("allows a non-bridge tool call nothing, even when the process has a bridge (issue #8)", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PERMISSION: "with-reject" }, []);
+    (await sessions.open("ses_1", { cwd: dir })).release();
+    expect(calls("permission-outcome").map((call) => call.params)).toEqual([{ outcome: { outcome: "selected", optionId: "reject-once" } }]);
+  });
+
+  it("denies a bridge tool call's permission request when the process has no bridge (issue #8)", async () => {
+    const { dir, sessions, calls } = setup({ FAKE_GROK_PERMISSION: "bridge-tool" });
+    (await sessions.open("ses_1", { cwd: dir })).release();
+    expect(calls("permission-outcome").map((call) => call.params)).toEqual([{ outcome: { outcome: "selected", optionId: "reject-once" } }]);
   });
 
   it("closes the bridge when initialize fails", async () => {
