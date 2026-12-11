@@ -6,7 +6,16 @@ import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_PROFILE, type AcpAgent, AcpSessions, connectAgent } from "./acp.js";
 import { SessionProcesses } from "./process.js";
-import { type HeldCall, startToolBridge } from "./tool-bridge.js";
+import { type HeldCall, startToolBridge, type ToolBridge } from "./tool-bridge.js";
+
+/** True once nothing accepts connections on the bridge's port. */
+async function bridgeClosed(bridge: ToolBridge): Promise<boolean> {
+  if (!("url" in bridge.mcpServer)) throw new Error("expected an http MCP server");
+  return fetch(bridge.mcpServer.url, { method: "POST" }).then(
+    () => false,
+    () => true,
+  );
+}
 
 const FAKE_ACP_GROK = fileURLToPath(new URL("./testing/fake-acp-grok.mjs", import.meta.url));
 const SECRET = "bridge-secret-123";
@@ -26,14 +35,23 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function setup(env: Record<string, string> = {}) {
+function setup(env: Record<string, string> = {}, bridges?: ToolBridge[]) {
   const dir = mkdtempSync(path.join(tmpdir(), "grok-acp-"));
   const logFile = path.join(dir, "calls.jsonl");
+  // With `bridges`, every process gets its own tool bridge, recorded in start order.
+  const startBridge =
+    bridges === undefined
+      ? undefined
+      : async () => {
+          const bridge = await startToolBridge();
+          bridges.push(bridge);
+          return bridge;
+        };
   const processes = new SessionProcesses<AcpAgent>({
     command: "grok",
     idleTimeoutMs: 60_000,
     startupTimeoutMs: 10_000,
-    ready: (grok) => connectAgent(grok),
+    ready: (grok) => connectAgent(grok, startBridge === undefined ? {} : { startBridge }),
     launch: () => ({ file: process.execPath, args: [FAKE_ACP_GROK] }),
     env: { ...process.env, FAKE_GROK_LOG: logFile, ...env },
   });
@@ -224,6 +242,73 @@ describe("AcpSessions", () => {
       expect(line).not.toContain("mcp__opencode__");
       expect(line).not.toContain(dir);
     }
+  });
+});
+
+describe("tool bridge per grok process (S1)", () => {
+  it("passes the process's bridge first in session/new mcpServers, before any other server", async () => {
+    const bridges: ToolBridge[] = [];
+    const { dir, sessions, calls } = setup({}, bridges);
+    const turn = await sessions.open("ses_1", { cwd: dir, mcpServers: MCP_SERVERS });
+    turn.release();
+
+    expect(bridges).toHaveLength(1);
+    expect(turn.agent.bridge).toBe(bridges[0]);
+    const servers = calls("session/new")[0]!.params.mcpServers;
+    expect(servers).toEqual([bridges[0]!.mcpServer, ...MCP_SERVERS]);
+    expect(servers[0]).toMatchObject({ type: "http", name: "opencode", url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/) });
+    expect(servers[0].headers).toEqual([{ name: "Authorization", value: expect.stringMatching(/^Bearer [0-9a-f]{64}$/) }]);
+  });
+
+  it("gives a restarted process a new bridge with a new secret, passes it in session/load, and closes the old one", async () => {
+    const bridges: ToolBridge[] = [];
+    const { dir, sessions, calls } = setup({}, bridges);
+    const first = await sessions.open("ses_1", { cwd: dir });
+    first.release();
+    await first.process.stop("idle");
+    await vi.waitFor(async () => expect(await bridgeClosed(bridges[0]!)).toBe(true));
+
+    const second = await sessions.open("ses_1", { cwd: dir });
+    second.release();
+
+    expect(bridges).toHaveLength(2);
+    expect(bridges[1]!.mcpServer).not.toEqual(bridges[0]!.mcpServer);
+    expect(calls("session/load")[0]!.params.mcpServers).toEqual([bridges[1]!.mcpServer]);
+  });
+
+  it("answers a held call with an error when the process stops", async () => {
+    const bridges: ToolBridge[] = [];
+    const { dir, sessions } = setup({}, bridges);
+    const turn = await sessions.open("ses_1", { cwd: dir });
+    turn.release();
+    const bridge = turn.agent.bridge!;
+    bridge.setTools([{ name: "read", inputSchema: { type: "object" } }]);
+    const held: HeldCall[] = [];
+    bridge.onCall((call) => held.push(call));
+
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+    if (!("url" in bridge.mcpServer)) throw new Error("expected an http MCP server");
+    const client = new Client({ name: "probe", version: "0.0.0" });
+    const headers = Object.fromEntries(bridge.mcpServer.headers.map(({ name, value }) => [name, value]));
+    await client.connect(new StreamableHTTPClientTransport(new URL(bridge.mcpServer.url), { requestInit: { headers } }));
+    cleanups.push(() => client.close());
+    const pending = client.callTool({ name: "read", arguments: {} });
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+
+    await turn.process.stop("deleted");
+
+    await expect(pending).resolves.toMatchObject({ isError: true, content: [{ type: "text", text: "Tool bridge closed" }] });
+    expect(held[0]!.signal.aborted).toBe(true);
+  });
+
+  it("closes the bridge when initialize fails", async () => {
+    const bridges: ToolBridge[] = [];
+    const { dir, sessions } = setup({ FAKE_GROK_INIT: "fail" }, bridges);
+    await expect(sessions.open("ses_1", { cwd: dir })).rejects.toThrow("initialize failed");
+
+    expect(bridges).toHaveLength(1);
+    expect(await bridgeClosed(bridges[0]!)).toBe(true);
   });
 });
 

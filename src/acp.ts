@@ -14,6 +14,7 @@ import {
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import type { GrokProcess, SessionProcesses } from "./process.js";
+import type { ToolBridge } from "./tool-bridge.js";
 
 const CLIENT_NAME = "opencode-grok-build";
 // `src/` and `dist/` both sit one level below the package root.
@@ -50,6 +51,8 @@ export interface AcpAgent {
   readonly updates: Set<(notification: SessionNotification) => void>;
   /** The Grok session opened on this process; one per process, like the OpenCode session it serves. */
   session?: Promise<OpenedSession>;
+  /** This process's tool bridge (issue #7), passed first in `session/new` `mcpServers`; closed when the process exits. */
+  readonly bridge?: ToolBridge;
 }
 
 /** Grok Build's model list notification (spike step 1: the `_x.ai/` prefix, params are a `modelState`). */
@@ -58,10 +61,30 @@ const MODELS_UPDATE = "_x.ai/models/update";
 export interface ConnectOptions {
   /** Receives Grok Build's `modelState`: from `initialize` `_meta.modelState` and each `_x.ai/models/update`. */
   readonly onModels?: (modelState: unknown) => void;
+  /** Starts the process's tool bridge (issue #7); without it, no bridge is offered to Grok. */
+  readonly startBridge?: () => Promise<ToolBridge>;
 }
 
-/** Connects to a started `grok` process through the ACP SDK and runs `initialize`. */
+/**
+ * Connects to a started `grok` process through the ACP SDK and runs `initialize`. The tool bridge, when
+ * configured, lives exactly as long as the process: a new process gets a new bridge and a new secret.
+ */
 export async function connectAgent(grok: GrokProcess, options: ConnectOptions = {}): Promise<AcpAgent> {
+  const bridge = await options.startBridge?.();
+  try {
+    return await initializeAgent(grok, options, bridge);
+  } catch (error) {
+    await bridge?.close();
+    throw error;
+  }
+}
+
+async function initializeAgent(grok: GrokProcess, options: ConnectOptions, bridge: ToolBridge | undefined): Promise<AcpAgent> {
+  if (bridge !== undefined) {
+    const closeBridge = () => void bridge.close();
+    if (grok.signal.aborted) closeBridge();
+    else grok.signal.addEventListener("abort", closeBridge, { once: true });
+  }
   const updates = new Set<(notification: SessionNotification) => void>();
   const app = client({ name: CLIENT_NAME })
     .onNotification("session/update", ({ params }) => {
@@ -86,7 +109,7 @@ export async function connectAgent(grok: GrokProcess, options: ConnectOptions = 
   });
   const modelState = info._meta?.modelState;
   if (modelState !== undefined) options.onModels?.(modelState);
-  return { connection, info, updates };
+  return { connection, info, updates, ...(bridge === undefined ? {} : { bridge }) };
 }
 
 function deny(request: RequestPermissionRequest): RequestPermissionResponse {
@@ -101,7 +124,7 @@ export interface OpenOptions {
   readonly model?: string;
   /** The variant's `reasoningEffort`; left as is when undefined. */
   readonly effort?: string;
-  /** The tool bridge (issue #7). */
+  /** MCP servers passed after the process's tool bridge. */
   readonly mcpServers?: readonly McpServer[];
 }
 
@@ -162,7 +185,7 @@ export class AcpSessions {
   private async attach(sessionID: string, agent: AcpAgent, options: OpenOptions): Promise<OpenedSession> {
     const request: NewSessionRequest = {
       cwd: options.cwd,
-      mcpServers: [...(options.mcpServers ?? [])],
+      mcpServers: [...(agent.bridge === undefined ? [] : [agent.bridge.mcpServer]), ...(options.mcpServers ?? [])],
       _meta: { agentProfile: AGENT_PROFILE },
     };
     const previous = this.known.get(sessionID);
