@@ -15,6 +15,10 @@
 // - "fail" answers with a JSON-RPC error, like a Grok Build plan limit;
 // - "hang" stays pending until the client sends `session/cancel`, then answers `cancelled`;
 // - "chunk-then-hang" sends one text chunk and then hangs like "hang";
+// - "cancel-late": the first prompt hangs until `session/cancel`, then waits 200 ms, sends a "late" chunk and answers
+//   `cancelled`; every later prompt waits 500 ms, sends a "fresh" chunk and answers `end_turn`;
+// - "ignore-cancel": the first prompt never ends, even after `session/cancel`; later prompts, and every prompt
+//   after `session/load`, answer `end_turn`;
 // - "tool" acts like Grok using an OpenCode tool through the bridge (ADR 0001, spike step 3): it connects to the
 //   `opencode` MCP server passed in `session/new`/`session/load`, records `tools/list` names as "mcp-tools", then
 //   FAKE_GROK_TOOL_COUNT times (default 1) sends an ACP `tool_call` for `use_tool` (IDs `use-1`, `use-2`, ...),
@@ -31,6 +35,11 @@ import { agent, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclien
 const state = { model: "grok-4.7", effort: "high" };
 let sessions = 0;
 let newCalls = 0;
+let prompts = 0;
+// Set by `session/load`: the session resumed in a restarted process.
+let loaded = false;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const PERMISSION_OPTIONS = {
   "with-reject": [
@@ -192,6 +201,7 @@ agent({ name: "fake-grok" })
   })
   .onRequest("session/load", ({ params }) => {
     record("session/load", params);
+    loaded = true;
     if (process.env.FAKE_GROK_LOAD === "fail") throw new RequestError(-32603, "session not found");
     mcpServersBySession.set(params.sessionId, params.mcpServers);
     return { configOptions: configOptions() };
@@ -205,7 +215,29 @@ agent({ name: "fake-grok" })
   })
   .onRequest("session/prompt", async ({ params, client }) => {
     record("session/prompt", params);
+    prompts += 1;
     const mode = process.env.FAKE_GROK_PROMPT ?? "";
+    const chunk = (text) =>
+      client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+      });
+    if (mode === "cancel-late") {
+      if (prompts > 1) {
+        await sleep(500);
+        await chunk("fresh");
+        return { stopReason: "end_turn" };
+      }
+      await new Promise((resolve) => { cancelWaiter = resolve; });
+      cancelWaiter = undefined;
+      await sleep(200);
+      await chunk("late");
+      return { stopReason: "cancelled" };
+    }
+    if (mode === "ignore-cancel") {
+      if (prompts > 1 || loaded) return { stopReason: "end_turn" };
+      return new Promise(() => {});
+    }
     if (mode === "fail") {
       throw new RequestError(-32000, "You've reached your plan's usage limit. Try again later or upgrade your plan.");
     }
