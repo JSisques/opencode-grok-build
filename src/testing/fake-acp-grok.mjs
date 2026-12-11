@@ -19,7 +19,7 @@
 //   FAKE_GROK_TOOL_COUNT times (default 1) sends an ACP `tool_call` for `use_tool` (IDs `use-1`, `use-2`, ...),
 //   calls FAKE_GROK_TOOL (default "read") with FAKE_GROK_TOOL_INPUT (JSON, default {}), records the result as
 //   "mcp-result", sends a `tool_call_update` and a "Tool said: <text>" chunk, and answers `end_turn`.
-//   `session/cancel` aborts a held call and answers `cancelled`;
+//   `session/cancel` aborts a held call, records "mcp-cancelled" and answers `cancelled`;
 // - unset: replays FAKE_GROK_FIXTURE (a recorded turn JSON: { notifications: [{ sessionId, update }], result })
 //   as `session/update` notifications and answers with its `result`. With a fixture, `session/new` adopts the
 //   session ID of the first recorded notification so the replayed updates match the turn.
@@ -123,7 +123,10 @@ async function useTools(sessionId, client) {
       try {
         result = await mcp.callTool({ name, arguments: input }, undefined, { timeout: GROK_TOOL_TIMEOUT_MS, signal: aborter.signal });
       } catch (error) {
-        if (aborter.signal.aborted) return { stopReason: "cancelled" };
+        if (aborter.signal.aborted) {
+          record("mcp-cancelled", { toolCallId });
+          return { stopReason: "cancelled" };
+        }
         throw error;
       }
       record("mcp-result", result);
