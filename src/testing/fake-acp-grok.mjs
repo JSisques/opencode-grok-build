@@ -14,6 +14,12 @@
 // - "fail" answers with a JSON-RPC error, like a Grok Build plan limit;
 // - "hang" stays pending until the client sends `session/cancel`, then answers `cancelled`;
 // - "chunk-then-hang" sends one text chunk and then hangs like "hang";
+// - "tool" acts like Grok using an OpenCode tool through the bridge (ADR 0001, spike step 3): it connects to the
+//   `opencode` MCP server passed in `session/new`/`session/load`, records `tools/list` names as "mcp-tools", then
+//   FAKE_GROK_TOOL_COUNT times (default 1) sends an ACP `tool_call` for `use_tool` (IDs `use-1`, `use-2`, ...),
+//   calls FAKE_GROK_TOOL (default "read") with FAKE_GROK_TOOL_INPUT (JSON, default {}), records the result as
+//   "mcp-result", sends a `tool_call_update` and a "Tool said: <text>" chunk, and answers `end_turn`.
+//   `session/cancel` aborts a held call, records "mcp-cancelled" and answers `cancelled`;
 // - unset: replays FAKE_GROK_FIXTURE (a recorded turn JSON: { notifications: [{ sessionId, update }], result })
 //   as `session/update` notifications and answers with its `result`. With a fixture, `session/new` adopts the
 //   session ID of the first recorded notification so the replayed updates match the turn.
@@ -80,6 +86,66 @@ function readFixture() {
 
 // Hang mode: the pending `session/prompt` resolves when the client sends `session/cancel`.
 let cancelWaiter;
+// Session ID → the `mcpServers` the client passed, for "tool" mode.
+const mcpServersBySession = new Map();
+
+// Grok's documented MCP tool timeout default (ADR 0001, spike step 3): 6000 s.
+const GROK_TOOL_TIMEOUT_MS = 6_000_000;
+
+async function useTools(sessionId, client) {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const server = (mcpServersBySession.get(sessionId) ?? []).find((candidate) => candidate.name === "opencode");
+  if (!server) throw new RequestError(-32603, "no opencode MCP server");
+  const headers = Object.fromEntries((server.headers ?? []).map(({ name, value }) => [name, value]));
+  const mcp = new Client({ name: "fake-grok", version: "0.0.0" });
+  await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }));
+  const aborter = new AbortController();
+  cancelWaiter = () => aborter.abort();
+  try {
+    record("mcp-tools", (await mcp.listTools()).tools.map((tool) => tool.name));
+    const name = process.env.FAKE_GROK_TOOL ?? "read";
+    const input = JSON.parse(process.env.FAKE_GROK_TOOL_INPUT ?? "{}");
+    const count = Number(process.env.FAKE_GROK_TOOL_COUNT ?? "1");
+    for (let index = 1; index <= count; index++) {
+      const toolCallId = `use-${index}`;
+      await client.notify("session/update", {
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: "use_tool",
+          status: "pending",
+          rawInput: { variant: "UseTool", tool_name: `opencode__${name}`, tool_input: input },
+        },
+      });
+      let result;
+      try {
+        result = await mcp.callTool({ name, arguments: input }, undefined, { timeout: GROK_TOOL_TIMEOUT_MS, signal: aborter.signal });
+      } catch (error) {
+        if (aborter.signal.aborted) {
+          record("mcp-cancelled", { toolCallId });
+          return { stopReason: "cancelled" };
+        }
+        throw error;
+      }
+      record("mcp-result", result);
+      await client.notify("session/update", {
+        sessionId,
+        update: { sessionUpdate: "tool_call_update", toolCallId, status: result.isError ? "failed" : "completed" },
+      });
+      const text = result.content?.find((part) => part.type === "text")?.text ?? "";
+      await client.notify("session/update", {
+        sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Tool said: ${text}` } },
+      });
+    }
+    return { stopReason: "end_turn" };
+  } finally {
+    cancelWaiter = undefined;
+    await mcp.close().catch(() => {});
+  }
+}
 
 agent({ name: "fake-grok" })
   .onRequest("initialize", ({ params }) => {
@@ -110,11 +176,13 @@ agent({ name: "fake-grok" })
     if (process.env.FAKE_GROK_MODELS_UPDATE) {
       await client.notify("_x.ai/models/update", modelState(process.env.FAKE_GROK_MODELS_UPDATE));
     }
+    mcpServersBySession.set(sessionId, params.mcpServers);
     return { sessionId, configOptions: configOptions() };
   })
   .onRequest("session/load", ({ params }) => {
     record("session/load", params);
     if (process.env.FAKE_GROK_LOAD === "fail") throw new RequestError(-32603, "session not found");
+    mcpServersBySession.set(params.sessionId, params.mcpServers);
     return { configOptions: configOptions() };
   })
   .onRequest("session/set_config_option", ({ params }) => {
@@ -139,6 +207,7 @@ agent({ name: "fake-grok" })
       cancelWaiter = undefined;
       return { stopReason: "cancelled" };
     }
+    if (mode === "tool") return useTools(params.sessionId, client);
     if (mode === "hang") {
       await new Promise((resolve) => { cancelWaiter = resolve; });
       cancelWaiter = undefined;
