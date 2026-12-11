@@ -145,25 +145,21 @@ describe("AcpStepRunner with the tool bridge (issue #7)", () => {
     expect(releases.count).toBe(1);
   });
 
-  it("cancels the prompt and answers the held call as cancelled when OpenCode aborts while the call is held (#9)", async () => {
-    const { runner, calls, releases } = setup();
+  it("keeps the held call when the finished step's signal aborts afterwards, so the next step's result resumes the prompt (#9, R4-001)", async () => {
+    const { runner, calls } = setup();
     const abort = new AbortController();
     await step(runner, USER, abort.signal);
 
+    // A host may abort a finished request's signal as cleanup; that is not a stop.
     abort.abort();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls("session/cancel")).toEqual([]);
 
-    await vi.waitFor(() => expect(releases.count).toBe(1));
-    expect(calls("session/cancel")).toHaveLength(1);
-    const answered = calls("mcp-result").map((call) => call.params);
-    expect(answered.length + calls("mcp-cancelled").length).toBe(1);
-    for (const result of answered) expect(result).toEqual(CANCELLED_RESULT);
-    // A cancelled turn is never sent again.
+    const parts = await step(runner, withResult(USER, "use-1", "A"));
+    expect(texts(parts)).toBe("Tool said: A");
+    expect(finish(parts)).toMatchObject({ finishReason: { unified: "stop", raw: "end_turn" } });
+    expect(calls("mcp-result").map((call) => call.params)).toEqual([{ content: [{ type: "text", text: "A" }] }]);
     expect(calls("session/prompt")).toHaveLength(1);
-
-    // The process and session still serve the next turn.
-    const parts = await step(runner, [...USER, { role: "user", content: [{ type: "text", text: "Again" }] }]);
-    expect(finish(parts)).toMatchObject({ finishReason: { unified: "tool-calls" } });
-    expect(calls("session/prompt")).toHaveLength(2);
   });
 
   it("answers the held call with an error, cancels the old prompt and runs a new one when the next step brings no result (A4)", async () => {

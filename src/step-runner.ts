@@ -146,8 +146,6 @@ class Turn {
   /** Updates that arrive while no step reads the turn, mapped when the next step starts. */
   private backlog: SessionUpdate[] = [];
   private held: MatchedCall | undefined;
-  /** The abort signal of the step that ended with the held call: an abort while the call is held cancels the turn. */
-  private heldSignal: AbortSignal | undefined;
   private ended = false;
   private cancelling = false;
   private deadline: NodeJS.Timeout | undefined;
@@ -196,7 +194,6 @@ class Turn {
   /** A later step: answers the held call with OpenCode's result and streams the rest of the prompt. */
   resume(result: LanguageModelV3ToolResultPart, options: LanguageModelV3CallOptions): ReadableStream<LanguageModelV3StreamPart> {
     return this.openStep(options, () => {
-      this.unwatchHeldSignal();
       const held = this.held;
       this.held = undefined;
       held?.call.resolve(toCallToolResult(result.output));
@@ -285,26 +282,10 @@ class Turn {
     });
     this.detachStep();
     step.controller.close();
+    // The step's signal is not watched while the call is held: a host may abort it as routine cleanup
+    // of a finished request, which cannot be told apart from a stop. A stop during the tool run reaches
+    // the turn as a next step without this call's result, and `abandon` cancels the turn.
     this.events.waiting();
-    // Some hosts abort the same signal while the tool runs; that abort cancels the turn.
-    const signal = step.options.abortSignal;
-    if (signal === undefined) return;
-    if (signal.aborted) {
-      this.cancel();
-      return;
-    }
-    this.heldSignal = signal;
-    signal.addEventListener("abort", this.onHeldAborted, { once: true });
-  }
-
-  private readonly onHeldAborted = () => {
-    this.heldSignal = undefined;
-    this.cancel();
-  };
-
-  private unwatchHeldSignal(): void {
-    this.heldSignal?.removeEventListener("abort", this.onHeldAborted);
-    this.heldSignal = undefined;
   }
 
   /**
@@ -314,7 +295,6 @@ class Turn {
   private cancel(): void {
     if (this.ended || this.cancelling) return;
     this.cancelling = true;
-    this.unwatchHeldSignal();
     this.answerPendingCalls(CANCELLED_ERROR);
     this.backlog = [];
     this.cancelPrompt();
@@ -404,7 +384,6 @@ class Turn {
     if (this.ended) return;
     this.ended = true;
     clearTimeout(this.deadline);
-    this.unwatchHeldSignal();
     const { session } = this;
     session.agent.updates.delete(this.onUpdate);
     session.signal.removeEventListener("abort", this.onProcessDied);
