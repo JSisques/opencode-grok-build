@@ -18,6 +18,12 @@ The model list comes from Grok Build, never from the plugin: each `grok` process
 
 Each OpenCode session maps to one Grok Build session. The plugin opens it with an agent profile that keeps only OpenCode's tools (`mcp__opencode__*`) and stops Grok Build from loading `AGENTS.md` a second time; it never turns on `yoloMode` or `autoMode`. The selected model and the variant's reasoning effort are applied to that session. When the `grok` process restarts, the plugin resumes the same Grok Build session with `session/load`, and opens a new one if Grok Build can no longer load it. The plugin logs Grok Build session IDs to stderr, never prompts, tool payloads or credentials.
 
+### OpenCode tools
+
+Grok Build uses OpenCode's tools, not its own. Each `grok` process gets a tool bridge: an MCP server named `opencode` that listens on `127.0.0.1` only, on a random port, and accepts only requests carrying a bearer secret generated for that process. The plugin passes it to Grok Build when it opens or resumes the session, and closes it when the process stops.
+
+The bridge lists the tools OpenCode offers for the current step. When Grok Build calls one, the bridge holds the call: the step ends with that tool call, OpenCode runs the tool with its own permissions, and the next step sends the result back to Grok Build, which continues the same turn. Calls are handled one at a time. A held call has no time limit on the plugin's side (Grok Build's own MCP tool timeout defaults to 6000 s), and it keeps the `grok` process from stopping as idle. If OpenCode's next step brings no result for the held call, for example because you sent a new message instead, Grok Build gets an error for that call, its turn is cancelled, and your new message starts a new turn.
+
 ### Security: `command` runs an executable you choose
 
 `command` and `OPENCODE_GROK_PATH` name a program that OpenCode will run with your user's permissions, in every session that uses a Grok Build model. Only point them at a Grok Build install you trust, and treat a project or shared config that sets them like any other script you would run.

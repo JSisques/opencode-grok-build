@@ -28,16 +28,16 @@ Assumptions (not in the issue, to confirm against real Grok later):
 | ID | Specs | Files | Risk | Route | Status | Commit |
 |----|-------|-------|------|-------|--------|--------|
 | T1 | S1, S2, S7 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 2 (bearer secret guard) | delegated | done (RED module missing → GREEN 8/8; verify: no blockers) | `f700111` |
-| T2 | S3, S5 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 4 (held requests) | delegated | in progress | |
-| T3 | S4 | `src/tool-matcher.ts`, `src/tool-matcher.test.ts` | none | delegated | pending | |
-| T4 | S3 | `src/prompt.ts`, `src/prompt.test.ts` | none | delegated | pending | |
-| T5 | S6 | `src/testing/fake-acp-grok.mjs`, `src/testing/fake-acp-grok.test.ts` | none | delegated | pending | |
-| T6 | S1 | `src/acp.ts`, `src/acp.test.ts`, `src/index.ts` | item 4 (bridge lifetime with the process) | delegated | pending | |
-| T7 | S2, S3, S4, S6 | `src/step-runner.ts`, `src/step-runner.tool-bridge.test.ts` | item 4 (turn spans steps) | delegated | pending | |
-| T8 | S3, A4 | `src/step-runner.ts`, `src/step-runner.tool-bridge.test.ts` | item 4 | delegated | pending | |
-| T9 | S1–S5 | `README.md` | none | delegated | pending | |
+| T2 | S3, S5 | `src/tool-bridge.ts`, `src/tool-bridge.test.ts` | item 4 (held requests) | delegated, finished inline | done (disconnect test RED → GREEN 21/21, 3 runs) | `fc8103a` |
+| T3 | S4 | `src/tool-matcher.ts`, `src/tool-matcher.test.ts` | none | inline | done (RED module missing → GREEN 8/8) | `b7fcb11` |
+| T4 | S3 | `src/prompt.ts`, `src/prompt.test.ts` | none | inline | done (RED 5 failing → GREEN 9/9) | `f457173` |
+| T5 | S6 | `src/testing/fake-acp-grok.mjs`, `src/acp.test.ts` | none | inline | done (RED 2 failing → GREEN 16/16) | `9fe18f9` |
+| T6 | S1 | `src/acp.ts`, `src/acp.test.ts`, `src/index.ts` | item 4 (bridge lifetime with the process) | inline | done (RED 4 failing → GREEN 20/20; suite 154/154) | `04a8dab` |
+| T7 | S2, S3, S4, S6 | `src/step-runner.ts`, `src/step-runner.tool-bridge.test.ts` | item 4 (turn spans steps) | inline | done (RED 5/5 → GREEN; runner suites 51/51 ×3; `pnpm check` 159/159) | `dbd753f` |
+| T8 | S3, A4 | `src/step-runner.ts`, `src/step-runner.tool-bridge.test.ts` | item 4 | inline (same restructure as T7) | done | `dbd753f` |
+| T9 | S1–S5 | `README.md` | none | inline | done (readback) | see Log L7 |
 
-Route evidence: full delegation mode requested for this issue (L1); explore and workers run one at a time on the local model; verify on Opus once at the end, plus T1 (item 2) per task.
+Route evidence: full delegation mode for T1–T2 (L1); from L6 the user asked to continue without delegating, so T2's finish and T3–T9 ran inline.
 
 ## Log
 
@@ -46,3 +46,5 @@ Route evidence: full delegation mode requested for this issue (L1); explore and 
 - L3 (2026-12-10): T1 `f700111`. Independent verifier (item 2): S1, S2, S7 met, no blockers; auth probes (case, length, scheme, methods, paths, duplicate headers) all 401. Advisory: an authenticated request with a malformed target (`POST http://[`) gets no response and raises an unhandled rejection; fix and the verifier's regression tests folded into T2. T1 schema default replaced schemas without `type`; fix folded into T2. Scratch removed.
 - L4 (2026-12-10, user): "PAra luego continuamos". T2 worker (session `ses_da0e3cd09ffeSto9zvZIkDb3IN`) asked to stop; its edits stay uncommitted in `src/tool-bridge.ts` and `src/tool-bridge.test.ts`. Resume: `git status` / `git diff --stat`, rerun `pnpm vitest run src/tool-bridge.test.ts` and `pnpm exec tsc --noEmit`, finish T2 (held calls, S5 timeouts, schema merge, malformed-URL 400, verifier tests), gate and commit, then T3–T9 one worker at a time, final Opus verify over `4e0367f..HEAD`.
 - L5 (2026-12-10): T2 worker stopped with the implementation complete (held calls, `BRIDGE_SERVER_TIMEOUTS`, schema merge, 400 for a malformed target, verifier regressions). Last run 20/21: the disconnect test failed because undici keeps the pooled socket after `client.close()`; the test was rewritten to destroy a raw socket but NOT re-run. `tsc --noEmit` not run. Next: rerun both, gate, commit T2. Worker scratch removed.
+- L6 (2026-12-11, user): "Sigue pero sin delegar". Supersedes L1's delegation for the rest of this issue: work inline.
+- L7 (2026-12-11): T2 root cause: the disconnect listener was on `req` `close`, which Node emits once the body is read, before the call is held; moved to `res` `close` (`fc8103a`). T3 matcher strips `opencode__`/`mcp__opencode__` (A1) and drops older unmatched ACP calls when a later one matches by name. T4 `trailingToolResults` + `toCallToolResult` (text/json, errors and denials as `isError`, images kept, other file parts noted). T5 fake "tool" mode calls the bridge with Grok's 6000 s client timeout; cancel aborts the held call. T6 `connectAgent({ startBridge })`: bridge started before `initialize`, closed on process exit or failed `initialize`, passed first in `session/new`/`session/load`. T7/T8 `AcpStepRunner` keeps a `Turn` across steps: a matched call ends the step with `tool-call` + finish `tool-calls` (A2, A3); the next step with that `toolCallId`'s result resumes the same prompt; any other step answers the held call with "OpenCode did not return a result for this tool call", sends `session/cancel`, and queues behind it (A4). Updates between steps are buffered and replayed. T9 README section "OpenCode tools". Known gaps: (a) the issue #8 permission policy is still deny-all, so real Grok's `use_tool` permission request is refused until #8; (b) if the process dies while a call is held, the next step (tool results only) fails with "No user text in prompt"; (c) if OpenCode never sends another step (user stops during the tool run), the held prompt keeps the lease until the session's next message, deletion or plugin unload; (d) multi-minute holds proven by settings and a 1.5 s hold, not by a real multi-minute run against Grok.
